@@ -115,7 +115,7 @@ Regla central: si algo afecta cómo funciona el código, va al repositorio. Si e
 - Android SDK en `~/Android/Sdk`: `platform-tools`, `platforms;android-35`, `build-tools;35.0.1`, `ndk;27.2.12479018` (NDK r27c), `cmake;3.31.6`. Instalado con `cmdline-tools` + `sdkmanager` (no vía apt). Licencias aceptadas con autorización explícita del dueño del proyecto.
 - OpenJDK 17 (requerido por las herramientas de Android).
 - Variables de entorno (`JAVA_HOME`, `ANDROID_HOME`, `ANDROID_NDK_HOME`, `QT_ANDROID_ARM64`, `QT_ANDROID_X86_64`, `QT_HOST`) exportadas en `~/.bashrc` de la máquina de desarrollo — no están en el repositorio porque son rutas de esta máquina, no del proyecto.
-- Pendiente (Etapa 1): compilar FFmpeg con el NDK (hoy el FFmpeg instalado es solo el del host Linux, para desarrollar y probar el motor en desktop antes de llevarlo a Android).
+- FFmpeg para el NDK: `tools/build-ffmpeg-android.sh` (FFmpeg n9.1, solo audio: avformat/avcodec/avutil/swresample, decoders mp3/flac/aac), instalado en `build-ffmpeg-android/install/<abi>` (gitignorado, se reconstruye con el script).
 - Build de verificación cruzada para Android: `cmake -S . -B build-android-arm64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 && cmake --build build-android-arm64` — probado, genera un binario ARM64 real.
 
 ## Automatización
