@@ -31,7 +31,7 @@ Reproducir archivos locales de los formatos principales (MP3, FLAC, WAV, AAC) en
 - [x] `AudioOutput` con AAudio reproduce audio real en el teléfono (2026-12-01, confirmado al oído por el dueño del proyecto: tono de 440 Hz limpio).
 - [x] `Pipeline` real (no dummies: `RealtimePipeline` con hilo de decodificación + hilo de audio separados por un `RingBuffer` sin locks) conecta Decoder → AudioOutput sin cortes perceptibles. Probado en el teléfono real con WAV, MP3, FLAC y AAC/M4A (`tools/play-on-device.sh`, confirmado al oído por el dueño del proyecto, 2026-12-01).
 - [x] UI básica: lista de archivos locales + reproducir/pausar/buscar/siguiente (`ui/qml/Main.qml` + `ui/viewmodels/PlayerViewModel`, sobre `core/playback/PlayerController`).
-- [x] APK instalado y probado en el teléfono real conectado por USB (2026-12-01): lista pobló 3 archivos reales, reproducción audible confirmada dos veces por el dueño del proyecto (FLAC), barra de progreso y botón Reproducir/Pausar reflejando el estado real.
+- [x] APK instalado y probado en el teléfono real conectado por USB (2026-12-01): lista pobló archivos reales, los 4 formatos (WAV, MP3, FLAC, AAC/M4A) confirmados audibles por el dueño del proyecto tocándolos uno por uno dentro de la app instalada, barra de progreso y botón Reproducir/Pausar reflejando el estado real.
 
 ## Notas
 
