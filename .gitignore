@@ -1,0 +1,30 @@
+# Build
+build*/
+out/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+
+# IDE
+.vscode/
+.idea/
+*.user
+
+# Qt
+*.qmlc
+*.jsc
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Bóveda de Obsidian: separada del repositorio a propósito (ver CLAUDE.md)
+/RodrPlay Obsidian/
+
+# Test/benchmark output
+tests/fixtures/*
+!tests/fixtures/.gitkeep
+
+# Log suelto que deja aqtinstall si se corre desde la raíz del repo
+aqtinstall.log

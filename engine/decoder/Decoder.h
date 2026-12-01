@@ -1,0 +1,39 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+
+#include "engine/format/AudioFormat.h"
+
+namespace rodrplay::engine {
+
+// Decodes one audio stream into interleaved frames. The Pipeline calls
+// decode() off the real-time audio thread and buffers ahead of it; decode()
+// itself is free to allocate, lock, and do file I/O.
+class Decoder {
+public:
+    virtual ~Decoder() = default;
+
+    // Opens the given path. Returns false on failure (missing file, codec
+    // not supported, corrupt stream).
+    virtual bool open(const std::string& path) = 0;
+
+    // Valid only after a successful open().
+    virtual AudioFormat format() const = 0;
+
+    // Decodes up to out.size() bytes into out. Returns bytes written, or 0
+    // at end of stream.
+    virtual std::size_t decode(std::span<std::byte> out) = 0;
+
+    // Seeks to framePosition frames from the start of the stream.
+    virtual bool seek(std::uint64_t framePosition) = 0;
+
+    // Stream length in frames, or 0 if unknown (e.g. a live stream).
+    virtual std::uint64_t totalFrames() const = 0;
+
+    virtual void close() = 0;
+};
+
+} // namespace rodrplay::engine
