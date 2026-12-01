@@ -1,0 +1,81 @@
+#include "core/playback/PlayerController.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "engine/decoder/FFmpegDecoder.h"
+#include "engine/decoder/WavDecoder.h"
+
+namespace rodrplay::core {
+
+PlayerController::PlayerController(OutputFactory outputFactory) : outputFactory_(std::move(outputFactory)) {}
+
+PlayerController::~PlayerController() {
+    stop();
+}
+
+std::unique_ptr<engine::Decoder> PlayerController::makeDecoder(const std::string& path) {
+    std::string ext;
+    const auto dot = path.find_last_of('.');
+    if (dot != std::string::npos) {
+        ext = path.substr(dot + 1);
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    }
+    if (ext == "wav") {
+        return std::make_unique<engine::WavDecoder>();
+    }
+    return std::make_unique<engine::FFmpegDecoder>();
+}
+
+bool PlayerController::play(const std::string& path) {
+    auto decoder = makeDecoder(path);
+    if (!decoder->open(path)) {
+        return false;
+    }
+    currentFormat_ = decoder->format();
+    totalFrames_ = decoder->totalFrames();
+
+    if (pipeline_) {
+        pipeline_->stop();
+    }
+    pipeline_ = std::make_unique<engine::RealtimePipeline>();
+    pipeline_->configure(std::move(decoder), outputFactory_());
+    pipeline_->start();
+    paused_ = false;
+    return true;
+}
+
+void PlayerController::pause() {
+    if (pipeline_ && pipeline_->isRunning()) {
+        pipeline_->stop();
+        paused_ = true;
+    }
+}
+
+void PlayerController::resume() {
+    if (pipeline_ && paused_) {
+        pipeline_->start();
+        paused_ = false;
+    }
+}
+
+void PlayerController::stop() {
+    if (pipeline_) {
+        pipeline_->stop();
+    }
+    paused_ = false;
+}
+
+bool PlayerController::seek(std::uint64_t framePosition) {
+    return pipeline_ && pipeline_->seek(framePosition);
+}
+
+bool PlayerController::isPlaying() const {
+    return pipeline_ && pipeline_->isRunning();
+}
+
+std::uint64_t PlayerController::framesPlayed() const {
+    return pipeline_ ? pipeline_->framesPlayed() : 0;
+}
+
+} // namespace rodrplay::core

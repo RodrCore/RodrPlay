@@ -48,6 +48,8 @@ public:
     void start() override { running_ = true; }
     void stop() override { running_ = false; }
     bool isRunning() const override { return running_; }
+    bool seek(std::uint64_t) override { return true; }
+    std::uint64_t framesPlayed() const override { return 0; }
 
 private:
     std::unique_ptr<Decoder> decoder_;

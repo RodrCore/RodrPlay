@@ -28,6 +28,15 @@ public:
     virtual void stop() = 0;
 
     virtual bool isRunning() const = 0;
+
+    // Busca un frame del Decoder ya configurado, descarta cualquier dato en
+    // vuelo y sigue (o no) reproduciendo segun el estado antes de llamarla.
+    // Falso si el Decoder rechaza la posicion.
+    virtual bool seek(std::uint64_t framePosition) = 0;
+
+    // Frames ya entregados a AudioOutput::write() desde el ultimo start().
+    // Para una barra de progreso en la UI.
+    virtual std::uint64_t framesPlayed() const = 0;
 };
 
 } // namespace rodrplay::engine

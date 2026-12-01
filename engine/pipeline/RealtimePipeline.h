@@ -22,6 +22,8 @@ public:
     void start() override;
     void stop() override;
     bool isRunning() const override;
+    bool seek(std::uint64_t framePosition) override;
+    std::uint64_t framesPlayed() const override;
 
 private:
     void decodeLoop();
@@ -32,12 +34,14 @@ private:
     std::unique_ptr<RingBuffer> ring_;
     std::vector<std::byte> decodeChunk_;
     std::vector<std::byte> audioChunk_;
+    std::size_t bytesPerFrame_ = 0;
 
     std::thread decodeThread_;
     std::thread audioThread_;
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> endOfStream_{false};
     std::atomic<bool> running_{false};
+    std::atomic<std::uint64_t> framesPlayed_{0};
 
     static constexpr std::size_t kDecodeChunkFrames = 4096;
     static constexpr std::size_t kRingCapacityBytes = std::size_t{1} << 18;

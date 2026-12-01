@@ -19,11 +19,12 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     const AudioFormat fmt = decoder_->format();
     output_->open(fmt, /*exclusiveMode=*/false);
 
-    const std::size_t bytesPerFrame = sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
-    const std::size_t chunkBytes = kDecodeChunkFrames * bytesPerFrame;
+    bytesPerFrame_ = sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
+    const std::size_t chunkBytes = kDecodeChunkFrames * bytesPerFrame_;
     decodeChunk_.assign(chunkBytes, std::byte{0});
     audioChunk_.assign(chunkBytes, std::byte{0});
     ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes);
+    framesPlayed_.store(0, std::memory_order_relaxed);
 }
 
 void RealtimePipeline::start() {
@@ -47,6 +48,25 @@ void RealtimePipeline::stop() {
 
 bool RealtimePipeline::isRunning() const {
     return running_.load(std::memory_order_relaxed);
+}
+
+bool RealtimePipeline::seek(std::uint64_t framePosition) {
+    const bool wasRunning = isRunning();
+    if (wasRunning) {
+        stop();
+    }
+    const bool ok = decoder_->seek(framePosition);
+    ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes); // descarta datos en vuelo de antes del seek
+    framesPlayed_.store(ok ? framePosition : framesPlayed_.load(std::memory_order_relaxed),
+                         std::memory_order_relaxed);
+    if (wasRunning && ok) {
+        start();
+    }
+    return ok;
+}
+
+std::uint64_t RealtimePipeline::framesPlayed() const {
+    return framesPlayed_.load(std::memory_order_relaxed);
 }
 
 void RealtimePipeline::decodeLoop() {
@@ -96,6 +116,9 @@ void RealtimePipeline::audioLoop() {
                 break;
             }
             sent += n;
+            if (bytesPerFrame_ > 0) {
+                framesPlayed_.fetch_add(n / bytesPerFrame_, std::memory_order_relaxed);
+            }
         }
     }
 }

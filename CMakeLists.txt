@@ -10,15 +10,18 @@ option(RODRPLAY_BUILD_TESTS "Build unit tests" ON)
 enable_testing()
 
 add_subdirectory(engine)
+add_subdirectory(core)
 
 if(RODRPLAY_BUILD_TESTS)
     add_subdirectory(tests/unit)
 endif()
 
+option(RODRPLAY_BUILD_UI "Build the Qt/QML UI (needs Qt6 for Android)" OFF)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")
     add_subdirectory(backends/aaudio)
     add_subdirectory(tests/integration)
+    if(RODRPLAY_BUILD_UI)
+        add_subdirectory(ui)
+    endif()
 endif()
-
-# Etapa 1 en curso: UI Qt 6 (ui/) y FFmpeg compilado con el NDK (MP3/FLAC/AAC)
-# todavia no estan integrados (ver docs/stages/stage-1.md).

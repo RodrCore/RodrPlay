@@ -2,7 +2,7 @@
 
 Reproductor de música de código abierto centrado en la calidad de audio, que también reproduce podcasts y audiolibros.
 
-Estado actual: Etapa 0 (Cimientos) cerrada 2026-12-01 (`docs/stages/stage-0.md`). En curso: Etapa 1 (MVP de reproducción en Android).
+Estado actual: Etapa 0 (Cimientos) y Etapa 1 (MVP de reproducción en Android) cerradas, ambas 2026-12-01 (`docs/stages/stage-0.md`, `docs/stages/stage-1.md`). Pendiente decidir cuándo arrancar Etapa 2 (Linux y Windows).
 
 ## Prioridades (en orden)
 

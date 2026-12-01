@@ -34,6 +34,14 @@ NM="$TOOLCHAIN/bin/llvm-nm"
 make distclean >/dev/null 2>&1 || true
 rm -rf "$INSTALL_DIR"
 
+# --disable-asm: el ensamblador NEON de libavutil (tx_float_neon.S, FFT
+# interno) usa direccionamiento no apto para PIC -- falla al linkear dentro
+# del .so que Qt empaqueta en el APK. --disable-neon por si solo deja
+# simbolos sin resolver (tx_float_init.c los referencia sin condicionar a
+# HAVE_NEON en aarch64); --disable-asm es la version que efectivamente
+# compila. Se pierde SIMD en toda la build; revisar si hace falta mas
+# rendimiento en Etapa 3.
+
 ./configure \
     --prefix="$INSTALL_DIR" \
     --target-os=android \
@@ -49,6 +57,8 @@ rm -rf "$INSTALL_DIR"
     --nm="$NM" \
     --sysroot="$TOOLCHAIN/sysroot" \
     --pkg-config=/bin/false \
+    --extra-cflags="-fPIC" \
+    --disable-asm \
     --disable-shared \
     --enable-static \
     --enable-pic \
