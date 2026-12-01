@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Compila el Pipeline real (WavDecoder + AAudioOutput) para arm64-v8a,
-# genera un tono de prueba de 440 Hz y lo reproduce en un dispositivo
-# Android real conectado por USB. Uso: tools/play-on-device.sh
+# Compila el Pipeline real (WavDecoder/FFmpegDecoder + AAudioOutput) para
+# arm64-v8a y reproduce, en orden, un tono WAV sintetico y los fixtures de
+# referencia MP3/FLAC/AAC en un dispositivo Android real conectado por USB.
+# Uso: tools/play-on-device.sh
 set -euo pipefail
 
 NDK="${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/27.2.12479018}"
@@ -32,6 +33,14 @@ cmake -S . -B "$BUILD_DIR" -G Ninja \
     -DANDROID_PLATFORM=android-26 >/dev/null
 cmake --build "$BUILD_DIR"
 
-adb push "$BUILD_DIR/tests/integration/play_wav" "$REMOTE_DIR/play_wav" >/dev/null
+adb push "$BUILD_DIR/tests/integration/play_file" "$REMOTE_DIR/play_file" >/dev/null
 adb push "$TONE_PATH" "$REMOTE_DIR/test_tone.wav" >/dev/null
-adb shell "chmod +x $REMOTE_DIR/play_wav && $REMOTE_DIR/play_wav $REMOTE_DIR/test_tone.wav"
+adb push tests/fixtures/reference_tone.mp3 "$REMOTE_DIR/reference_tone.mp3" >/dev/null
+adb push tests/fixtures/reference_tone.flac "$REMOTE_DIR/reference_tone.flac" >/dev/null
+adb push tests/fixtures/reference_tone.m4a "$REMOTE_DIR/reference_tone.m4a" >/dev/null
+adb shell "chmod +x $REMOTE_DIR/play_file"
+
+for f in test_tone.wav reference_tone.mp3 reference_tone.flac reference_tone.m4a; do
+    echo "--- $f ---"
+    adb shell "$REMOTE_DIR/play_file $REMOTE_DIR/$f"
+done

@@ -1,25 +1,47 @@
-// Arnes manual de integracion para Etapa 1: reproduce un WAV de verdad en un
-// dispositivo Android real via el Pipeline real (no los dummies de la
-// prueba de humo). Uso: play_wav <archivo.wav>, empujado con adb y corrido
-// con adb shell (ver tools/run-on-device.sh para el patron).
+// Arnes manual de integracion para Etapa 1: reproduce un archivo de verdad
+// en un dispositivo Android real via el Pipeline real (no los dummies de la
+// prueba de humo). Elige WavDecoder o FFmpegDecoder segun la extension.
+// Uso: play_file <archivo>, empujado con adb y corrido con adb shell (ver
+// tools/run-on-device.sh / tools/play-on-device.sh para el patron).
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <thread>
 
 #include "backends/aaudio/AAudioOutput.h"
+#include "engine/decoder/Decoder.h"
+#include "engine/decoder/FFmpegDecoder.h"
 #include "engine/decoder/WavDecoder.h"
 #include "engine/pipeline/RealtimePipeline.h"
 
 using namespace rodrplay;
 
+namespace {
+
+std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path) {
+    std::string ext;
+    const auto dot = path.find_last_of('.');
+    if (dot != std::string::npos) {
+        ext = path.substr(dot + 1);
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    }
+    if (ext == "wav") {
+        return std::make_unique<engine::WavDecoder>();
+    }
+    return std::make_unique<engine::FFmpegDecoder>();
+}
+
+} // namespace
+
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "uso: %s <archivo.wav>\n", argv[0]);
+        std::fprintf(stderr, "uso: %s <archivo>\n", argv[0]);
         return 1;
     }
 
-    auto decoder = std::make_unique<engine::WavDecoder>();
+    auto decoder = makeDecoder(argv[1]);
     if (!decoder->open(argv[1])) {
         std::fprintf(stderr, "no se pudo abrir %s\n", argv[1]);
         return 1;

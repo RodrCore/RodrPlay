@@ -22,9 +22,5 @@ Thumbs.db
 # Bóveda de Obsidian: separada del repositorio a propósito (ver CLAUDE.md)
 /RodrPlay Obsidian/
 
-# Test/benchmark output
-tests/fixtures/*
-!tests/fixtures/.gitkeep
-
 # Log suelto que deja aqtinstall si se corre desde la raíz del repo
 aqtinstall.log

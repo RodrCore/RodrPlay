@@ -1,0 +1,87 @@
+#include "doctest.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+
+#include "engine/decoder/FFmpegDecoder.h"
+
+using namespace rodrplay::engine;
+
+namespace {
+
+// tests/fixtures/reference_tone.{mp3,flac,m4a}: 1s de tono de 440 Hz, mono,
+// 44100 Hz, generados con ffmpeg (ver como se hizo en el historial de git).
+// RODRPLAY_FIXTURES_DIR (variable de entorno) tiene prioridad sobre la ruta
+// del host fijada en tiempo de compilacion: tools/run-on-device.sh la
+// define al apuntar a los fixtures empujados al telefono.
+std::filesystem::path fixturesDir() {
+    if (const char* env = std::getenv("RODRPLAY_FIXTURES_DIR")) {
+        return std::filesystem::path(env);
+    }
+    return std::filesystem::path(RODRPLAY_FIXTURES_DIR);
+}
+
+// Decodifica el archivo completo y devuelve (frames decodificados, valor
+// absoluto maximo de muestra). No compara contra una señal de referencia
+// bit a bit: MP3/AAC son con perdida, asi que esto confirma que el
+// contenedor/codec se reconoce y que sale audio real (no silencio/basura).
+struct DecodeSummary {
+    std::uint64_t frames = 0;
+    std::int16_t maxAbsSample = 0;
+};
+
+DecodeSummary decodeAll(FFmpegDecoder& decoder) {
+    DecodeSummary summary;
+    std::vector<std::byte> buffer(8192);
+    for (;;) {
+        const std::size_t bytesRead = decoder.decode(std::span<std::byte>(buffer));
+        if (bytesRead == 0) {
+            break;
+        }
+        const auto* samples = reinterpret_cast<const std::int16_t*>(buffer.data());
+        const std::size_t sampleCount = bytesRead / sizeof(std::int16_t);
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            summary.maxAbsSample = std::max<std::int16_t>(
+                summary.maxAbsSample, static_cast<std::int16_t>(std::abs(static_cast<int>(samples[i]))));
+        }
+        summary.frames += sampleCount; // mono: 1 muestra == 1 frame
+    }
+    return summary;
+}
+
+void checkFormatAndDecode(const std::string& fileName) {
+    FFmpegDecoder decoder;
+    const std::string path = (fixturesDir() / fileName).string();
+    REQUIRE(decoder.open(path));
+
+    const AudioFormat fmt = decoder.format();
+    CHECK(fmt.sampleRate == 44100);
+    CHECK(fmt.channels == 1);
+    CHECK(fmt.sampleFormat == SampleFormat::PCM_S16);
+
+    // ~44100 frames esperados (1s); los codecs con perdida agregan delay de
+    // codificacion, asi que se acepta un rango generoso, no un valor exacto.
+    CHECK(decoder.totalFrames() > 20000);
+    CHECK(decoder.totalFrames() < 90000);
+
+    const DecodeSummary summary = decodeAll(decoder);
+    CHECK(summary.frames > 20000);
+    CHECK(summary.maxAbsSample > 1000); // tono real, no silencio ni basura
+
+    decoder.close();
+}
+
+} // namespace
+
+TEST_CASE("FFmpegDecoder decodifica MP3 (referencia de 440 Hz)") {
+    checkFormatAndDecode("reference_tone.mp3");
+}
+
+TEST_CASE("FFmpegDecoder decodifica FLAC (referencia de 440 Hz)") {
+    checkFormatAndDecode("reference_tone.flac");
+}
+
+TEST_CASE("FFmpegDecoder decodifica AAC/M4A (referencia de 440 Hz)") {
+    checkFormatAndDecode("reference_tone.m4a");
+}

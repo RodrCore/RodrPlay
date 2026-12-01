@@ -6,7 +6,10 @@ target_include_directories(doctest INTERFACE ${CMAKE_SOURCE_DIR}/third_party/doc
 add_executable(engine_tests
     smoke_test.cpp
     wav_decoder_test.cpp
+    ffmpeg_decoder_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)
+target_compile_definitions(engine_tests PRIVATE
+    RODRPLAY_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 
 add_test(NAME engine_tests COMMAND engine_tests)

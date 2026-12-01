@@ -1,11 +1,39 @@
-# Biblioteca real (ya no header-only): WavDecoder y RealtimePipeline tienen
-# .cpp. engine sigue sin conocer Qt ni codigo de plataforma.
+# Biblioteca real (ya no header-only): WavDecoder, FFmpegDecoder y
+# RealtimePipeline tienen .cpp. engine sigue sin conocer Qt ni codigo de
+# plataforma: FFmpeg es portable (host y Android), no un backend de
+# plataforma como AAudio.
 find_package(Threads REQUIRED)
 
 add_library(rodrplay_engine STATIC
     decoder/WavDecoder.cpp
+    decoder/FFmpegDecoder.cpp
     pipeline/RealtimePipeline.cpp
 )
 target_include_directories(rodrplay_engine PUBLIC ${CMAKE_SOURCE_DIR})
 target_compile_features(rodrplay_engine PUBLIC cxx_std_20)
 target_link_libraries(rodrplay_engine PUBLIC Threads::Threads)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+    # FFmpeg compilado con el NDK: tools/build-ffmpeg-android.sh
+    # (docs/adr/001-gestion-de-dependencias.md). No es un paquete del
+    # sistema, asi que se busca por ruta explicita, sin NO_DEFAULT_PATH para
+    # no mezclarlo con ninguna libavcodec del host.
+    set(FFMPEG_ANDROID_ROOT "${CMAKE_SOURCE_DIR}/build-ffmpeg-android/install/${ANDROID_ABI}")
+    if(NOT EXISTS "${FFMPEG_ANDROID_ROOT}/lib/libavformat.a")
+        message(FATAL_ERROR "Falta FFmpeg para Android en ${FFMPEG_ANDROID_ROOT}. Correr tools/build-ffmpeg-android.sh primero.")
+    endif()
+    # Rutas absolutas en vez de find_library: el toolchain del NDK busca
+    # find_library con reglas pensadas para .so del sistema Android, no para
+    # un .a propio instalado fuera del sysroot.
+    target_include_directories(rodrplay_engine PUBLIC "${FFMPEG_ANDROID_ROOT}/include")
+    target_link_libraries(rodrplay_engine PUBLIC
+        "${FFMPEG_ANDROID_ROOT}/lib/libavformat.a"
+        "${FFMPEG_ANDROID_ROOT}/lib/libavcodec.a"
+        "${FFMPEG_ANDROID_ROOT}/lib/libswresample.a"
+        "${FFMPEG_ANDROID_ROOT}/lib/libavutil.a")
+else()
+    # Host: paquetes del sistema (libavcodec-dev et al, ya instalados).
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
+    target_link_libraries(rodrplay_engine PUBLIC PkgConfig::FFMPEG)
+endif()

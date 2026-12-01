@@ -26,10 +26,10 @@ Reproducir archivos locales de los formatos principales (MP3, FLAC, WAV, AAC) en
 
 ## Criterio de salida
 
-- [ ] FFmpeg compilado con el NDK para `arm64-v8a`.
-- [x] `Decoder` decodifica WAV, con pruebas contra archivos de referencia generados en la propia prueba (`tests/unit/wav_decoder_test.cpp`). MP3/FLAC/AAC con FFmpeg: pendiente.
+- [x] FFmpeg compilado con el NDK para `arm64-v8a` (`tools/build-ffmpeg-android.sh`, FFmpeg n9.1, solo lo necesario: avformat/avcodec/avutil/swresample, decoders mp3/flac/aac, sin zlib/swscale/avfilter/network).
+- [x] `Decoder` decodifica WAV (`WavDecoder`, sin dependencias) y MP3/FLAC/AAC (`FFmpegDecoder`), cada uno con una prueba contra un archivo de referencia (`tests/unit/wav_decoder_test.cpp`, `tests/unit/ffmpeg_decoder_test.cpp` + `tests/fixtures/reference_tone.{mp3,flac,m4a}`). Probado en host (FFmpeg del sistema) y en el teléfono real (FFmpeg cross-compilado con el NDK): mismos 6 casos, 38 aserciones, pasan en ambos.
 - [x] `AudioOutput` con AAudio reproduce audio real en el teléfono (2026-12-01, confirmado al oído por el dueño del proyecto: tono de 440 Hz limpio).
-- [x] `Pipeline` real (no dummies: `RealtimePipeline` con hilo de decodificación + hilo de audio separados por un `RingBuffer` sin locks) conecta Decoder → AudioOutput sin cortes perceptibles, probado con WAV en el teléfono real.
+- [x] `Pipeline` real (no dummies: `RealtimePipeline` con hilo de decodificación + hilo de audio separados por un `RingBuffer` sin locks) conecta Decoder → AudioOutput sin cortes perceptibles. Probado en el teléfono real con WAV, MP3, FLAC y AAC/M4A (`tools/play-on-device.sh`, confirmado al oído por el dueño del proyecto, 2026-12-01).
 - [ ] UI básica: lista de archivos locales + reproducir/pausar/buscar/siguiente.
 - [ ] APK instalado y probado en el teléfono real conectado por USB (hoy solo se probó un binario de línea de comandos vía `adb shell`, no una app instalada).
 
@@ -39,4 +39,6 @@ Secuencia confirmada y seguida: WAV primero de punta a punta (sin FFmpeg) antes 
 
 **Hallazgo de la primera prueba en el teléfono real (2026-12-01):** `AAudioOutput` pedía `AAUDIO_PERFORMANCE_MODE_LOW_LATENCY`, que usa un buffer interno de AudioFlinger muy chico. Con un hilo de escritura bloqueante normal (sin prioridad de tiempo real ni modo callback/MMap) eso causaba underruns continuos (`logcat`: `ACTIVE underrun due to thread sleep of 1024 frames`) — sonido ausente, no una falla de permisos ni de volumen. Se cambió a `AAUDIO_PERFORMANCE_MODE_NONE` (más margen) y el audio se escuchó limpio. Subir a `LOW_LATENCY` con callback/MMap queda explícitamente para Etapa 3 (motor de calidad), con su propia medición de latencia antes de activarlo.
 
-Pendiente de evaluar: el arnés `tools/play-on-device.sh`/`play_wav` corre como proceso suelto vía `adb shell` (uid `com.android.shell`), no como una app instalada — funcionó para probar el motor, pero el comportamiento real de audio-focus/enrutamiento de una app instalada puede diferir; se valida de nuevo cuando exista el APK real.
+Pendiente de evaluar: el arnés `tools/play-on-device.sh`/`play_file` corre como proceso suelto vía `adb shell` (uid `com.android.shell`), no como una app instalada — funcionó para probar el motor, pero el comportamiento real de audio-focus/enrutamiento de una app instalada puede diferir; se valida de nuevo cuando exista el APK real.
+
+**FFmpeg + NDK (2026-12-01):** compilado con `--disable-everything` + solo `avformat`/`avcodec`/`avutil`/`swresample` (sin `swscale`, sin `avfilter`/`avdevice`, sin red, sin zlib — nada de eso hace falta para decodificar audio local), decoders/demuxers/parsers limitados a mp3/flac/aac. Resultado: ~20 MB de `.a` para `arm64-v8a`. `FFmpegDecoder` usa `libswresample` únicamente para normalizar el *formato* de muestra que entrega cada codec (p. ej. FLTP de AAC) a PCM_S16 interleaved — nunca para cambiar la *frecuencia* de muestreo, que sigue siendo trabajo de libsoxr en Etapa 3 cuando el DAC no soporte la nativa del archivo. `FFmpegDecoder` es portable (mismo código en host y Android); solo cambia qué FFmpeg linkea (`engine/CMakeLists.txt` detecta la plataforma).
