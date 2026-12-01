@@ -1,0 +1,46 @@
+#pragma once
+
+#include <atomic>
+#include <memory>
+#include <thread>
+#include <vector>
+
+#include "engine/pipeline/Pipeline.h"
+#include "engine/pipeline/RingBuffer.h"
+
+namespace rodrplay::engine {
+
+// Implementacion real: un hilo de decodificacion (I/O, puede allocar) llena
+// un RingBuffer; un hilo de audio separado solo lo lee y llama
+// AudioOutput::write(), sin allocar ni bloquear. configure() reserva toda la
+// memoria antes de start().
+class RealtimePipeline final : public Pipeline {
+public:
+    ~RealtimePipeline() override;
+
+    void configure(std::unique_ptr<Decoder> decoder, std::unique_ptr<AudioOutput> output) override;
+    void start() override;
+    void stop() override;
+    bool isRunning() const override;
+
+private:
+    void decodeLoop();
+    void audioLoop();
+
+    std::unique_ptr<Decoder> decoder_;
+    std::unique_ptr<AudioOutput> output_;
+    std::unique_ptr<RingBuffer> ring_;
+    std::vector<std::byte> decodeChunk_;
+    std::vector<std::byte> audioChunk_;
+
+    std::thread decodeThread_;
+    std::thread audioThread_;
+    std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> endOfStream_{false};
+    std::atomic<bool> running_{false};
+
+    static constexpr std::size_t kDecodeChunkFrames = 4096;
+    static constexpr std::size_t kRingCapacityBytes = std::size_t{1} << 18;
+};
+
+} // namespace rodrplay::engine

@@ -15,6 +15,10 @@ if(RODRPLAY_BUILD_TESTS)
     add_subdirectory(tests/unit)
 endif()
 
-# Etapa 0 todavia pendiente: proyecto Qt 6 (ui/), FFmpeg compilado con el NDK
-# y libsoxr se integran cuando esas dependencias esten resueltas (ver
-# docs/licenses/ y las decisiones pendientes en docs/adr/).
+if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+    add_subdirectory(backends/aaudio)
+    add_subdirectory(tests/integration)
+endif()
+
+# Etapa 1 en curso: UI Qt 6 (ui/) y FFmpeg compilado con el NDK (MP3/FLAC/AAC)
+# todavia no estan integrados (ver docs/stages/stage-1.md).
