@@ -32,4 +32,14 @@ target_link_libraries(RodrPlay PRIVATE
 
 set_target_properties(RodrPlay PROPERTIES
     QT_ANDROID_PACKAGE_NAME "org.rodrcore.rodrplay"
+    QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
 )
+
+# Firma de release: ver tools/generate-release-keystore.sh y
+# tools/build-apk.sh --release. androiddeployqt lee el keystore/alias/
+# contraseñas de las variables de entorno QT_ANDROID_KEYSTORE_PATH,
+# QT_ANDROID_KEYSTORE_ALIAS, QT_ANDROID_KEYSTORE_STORE_PASS y
+# QT_ANDROID_KEYSTORE_KEY_PASS en el momento de compilar el target "apk"
+# (no son propiedades de CMake); QT_ANDROID_SIGN_APK solo activa el flag
+# --sign. El keystore y las contraseñas nunca se commitean (ver .gitignore).
+option(QT_ANDROID_SIGN_APK "Firmar el APK con el keystore de release" OFF)
