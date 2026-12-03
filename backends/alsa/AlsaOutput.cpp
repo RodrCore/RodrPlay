@@ -12,16 +12,16 @@ namespace {
 
 bool toAlsaFormat(SampleFormat sf, snd_pcm_format_t& out) {
     switch (sf) {
-        case SampleFormat::PCM_S16:
-            out = SND_PCM_FORMAT_S16_LE;
-            return true;
-        case SampleFormat::PCM_F32:
-            out = SND_PCM_FORMAT_FLOAT_LE;
-            return true;
-        default:
-            // shortcut: PCM_S24/PCM_S32 y DSD/DoP no estan mapeados todavia.
-            // Subir cuando haga falta (Etapa 1+/4).
-            return false;
+    case SampleFormat::PCM_S16:
+        out = SND_PCM_FORMAT_S16_LE;
+        return true;
+    case SampleFormat::PCM_F32:
+        out = SND_PCM_FORMAT_FLOAT_LE;
+        return true;
+    default:
+        // shortcut: PCM_S24/PCM_S32 y DSD/DoP no estan mapeados todavia.
+        // Subir cuando haga falta (Etapa 1+/4).
+        return false;
     }
 }
 
@@ -58,7 +58,7 @@ bool AlsaOutput::open(const AudioFormat& fmt, bool /*exclusiveMode*/) {
 
     unsigned int rate = fmt.sampleRate;
     if (snd_pcm_set_params(pcm_, alsaFormat, SND_PCM_ACCESS_RW_INTERLEAVED, fmt.channels, rate, 1,
-                            200'000 /* latencia, microsegundos */) < 0) {
+                           200'000 /* latencia, microsegundos */) < 0) {
         snd_pcm_close(pcm_);
         pcm_ = nullptr;
         return false;
@@ -82,7 +82,8 @@ std::size_t AlsaOutput::write(std::span<const std::byte> frames) {
     if (pcm_ == nullptr) {
         return 0;
     }
-    const std::size_t bytesPerFrame = engine::sampleFormatBytes(format_.sampleFormat) * format_.channels;
+    const std::size_t bytesPerFrame =
+        engine::sampleFormatBytes(format_.sampleFormat) * format_.channels;
     if (bytesPerFrame == 0) {
         return 0;
     }
