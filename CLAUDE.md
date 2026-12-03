@@ -2,7 +2,7 @@
 
 Reproductor de música de código abierto centrado en la calidad de audio, que también reproduce podcasts y audiolibros.
 
-Estado actual: Etapa 0 (Cimientos) y Etapa 1 (MVP de reproducción en Android) cerradas, ambas 2026-12-01 (`docs/stages/stage-0.md`, `docs/stages/stage-1.md`). Pendiente decidir cuándo arrancar Etapa 2 (Linux y Windows).
+Estado actual: Etapas 0, 1 y 2 cerradas. Etapa 0 (Cimientos) y Etapa 1 (MVP de reproducción en Android), ambas 2026-12-01 (`docs/stages/stage-0.md`, `docs/stages/stage-1.md`). Etapa 2 (Linux, salida ALSA), 2026-12-03 (`docs/stages/stage-2.md`); Windows queda como Etapa 2b hasta que haya una máquina/VM Windows donde probar audio real. La adaptación visual nativa por sistema (bordes de ventana, estilo de botones, tipografía) y que las plataformas se vean parecidas entre sí se decide en la Etapa 8, no antes. Pendiente decidir si seguir con Etapa 2b (Windows) o avanzar a Etapa 3 (motor de calidad).
 
 ## Prioridades (en orden)
 
