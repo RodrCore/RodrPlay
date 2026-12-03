@@ -2,7 +2,7 @@
 
 Reproductor de música de código abierto centrado en la calidad de audio, que también reproduce podcasts y audiolibros.
 
-Estado actual: Etapas 0, 1 y 2 cerradas. Etapa 0 (Cimientos) y Etapa 1 (MVP de reproducción en Android), ambas 2026-12-01 (`docs/stages/stage-0.md`, `docs/stages/stage-1.md`). Etapa 2 (Linux, salida ALSA), 2026-12-03 (`docs/stages/stage-2.md`); Windows queda como Etapa 2b hasta que haya una máquina/VM Windows donde probar audio real. La adaptación visual nativa por sistema (bordes de ventana, estilo de botones, tipografía) y que las plataformas se vean parecidas entre sí se decide en la Etapa 8, no antes. Pendiente decidir si seguir con Etapa 2b (Windows) o avanzar a Etapa 3 (motor de calidad).
+Estado actual: Etapas 0, 1 y 2 cerradas. Etapa 0 (Cimientos) y Etapa 1 (MVP de reproducción en Android), ambas 2026-12-01 (`docs/stages/stage-0.md`, `docs/stages/stage-1.md`). Etapa 2 (Linux, salida ALSA), 2026-12-03 (`docs/stages/stage-2.md`). Etapa 2b (Windows, WASAPI compartido) en curso: código escrito y verificado por cross-compilación con MinGW-w64, pero sin probar audio real todavía por falta de máquina/VM Windows (`docs/stages/stage-2b.md`, incluye un gap de FFmpeg-para-Windows pendiente, anterior y no específico de WASAPI). La adaptación visual nativa por sistema (bordes de ventana, estilo de botones, tipografía) y que las plataformas se vean parecidas entre sí se decide en la Etapa 8, no antes.
 
 ## Prioridades (en orden)
 

@@ -27,4 +27,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Android")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(backends/alsa)
     add_subdirectory(tests/integration)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    # engine/CMakeLists.txt todavia busca FFmpeg via pkg-config (solo
+    # resuelto para Android y host Linux): configurar el proyecto completo
+    # para Windows falla ahi, antes de llegar a este backend. Ver
+    # docs/stages/stage-2b.md.
+    add_subdirectory(backends/wasapi)
 endif()
