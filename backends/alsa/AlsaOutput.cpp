@@ -131,12 +131,20 @@ bool AlsaOutput::openShared(const AudioFormat& fmt) {
 }
 
 bool AlsaOutput::openExclusive(const AudioFormat& fmt) {
+    // Sin deteccion/prioridad de DAC todavia (pieza separada de esta
+    // etapa), elegir una tarjeta por defecto aqui cambiaria en silencio la
+    // salida de "lo que el sistema tenia activo" a "siempre hw:0,0". El modo
+    // exclusivo solo se activa si alguien llamo selectDevice() a proposito.
+    if (!selectedDevice_) {
+        return false;
+    }
+
     snd_pcm_format_t alsaFormat;
     if (!toAlsaFormat(fmt.sampleFormat, alsaFormat)) {
         return false;
     }
 
-    const auto [card, device] = selectedDevice_.value_or(std::pair{0, 0});
+    const auto [card, device] = *selectedDevice_;
     const std::string deviceName = hwDeviceString(card, device);
 
     // hw: directo: sin dmix ni PipeWire, formato exacto (ver mas abajo), sin

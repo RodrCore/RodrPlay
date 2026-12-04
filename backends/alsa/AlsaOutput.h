@@ -40,9 +40,9 @@ public:
     void close() override;
 
     // Tarjeta/dispositivo a usar en modo exclusivo. Llamar antes de open();
-    // si no se llama, open(..., exclusiveMode=true) usa el default puro de
-    // ALSA (tarjeta 0, dispositivo 0) -- no es necesariamente la salida activa
-    // del sistema en un escritorio con PipeWire/Pulse (ver AlsaOutput.cpp).
+    // si no se llama, open(..., exclusiveMode=true) falla (sin deteccion de
+    // DAC todavia, no hay una tarjeta por defecto segura: elegir una a
+    // ciegas cambiaria en silencio cual salida suena, ver AlsaOutput.cpp).
     void selectDevice(int card, int device);
 
 private:

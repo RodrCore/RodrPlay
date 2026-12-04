@@ -41,3 +41,17 @@ TEST_CASE("queryCapabilities.supportsExclusiveMode coincide con la enumeracion r
     AlsaOutput out;
     CHECK(out.queryCapabilities().supportsExclusiveMode == !listAlsaPlaybackDevices().empty());
 }
+
+TEST_CASE("open exclusivo sin selectDevice no elige tarjeta 0 en silencio") {
+    // Revision final: hasta que exista deteccion/prioridad de DAC, el modo
+    // exclusivo solo se activa con una tarjeta elegida explicitamente -- si
+    // no, cambiaria en silencio la salida de "lo que el sistema tenia como
+    // activo" (Etapa 2) a "siempre hw:0,0". Se usa el formato nativo real de
+    // hw:0,0 en esta maquina (48000 Hz, 2 canales, S16 -- ver
+    // `aplay --dump-hw-params`) para que la prueba falle por la razon
+    // correcta: si solo se dejara el formato sin calzar, pasaria "bien" por
+    // el motivo equivocado y no probaria nada.
+    AlsaOutput out;
+    const AudioFormat fmt{48000, 2, SampleFormat::PCM_S16};
+    CHECK_FALSE(out.open(fmt, /*exclusiveMode=*/true));
+}
