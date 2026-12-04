@@ -17,7 +17,9 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     output_ = std::move(output);
 
     const AudioFormat fmt = decoder_->format();
-    output_->open(fmt, /*exclusiveMode=*/false);
+    if (!output_->open(fmt, /*exclusiveMode=*/true)) {
+        output_->open(fmt, /*exclusiveMode=*/false);
+    }
 
     bytesPerFrame_ = sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
     const std::size_t chunkBytes = kDecodeChunkFrames * bytesPerFrame_;

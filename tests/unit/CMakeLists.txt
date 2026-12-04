@@ -7,6 +7,7 @@ add_executable(engine_tests
     smoke_test.cpp
     wav_decoder_test.cpp
     ffmpeg_decoder_test.cpp
+    realtime_pipeline_fallback_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)
 target_compile_definitions(engine_tests PRIVATE
