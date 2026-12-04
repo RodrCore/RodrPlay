@@ -34,8 +34,16 @@ std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "--list") {
+        for (const auto& dev : backends::listAlsaPlaybackDevices()) {
+            std::printf("%d:%d  %s  %s\n", dev.card, dev.device, dev.cardId.c_str(),
+                        dev.cardName.c_str());
+        }
+        return 0;
+    }
+
     if (argc < 2) {
-        std::fprintf(stderr, "uso: %s <archivo>\n", argv[0]);
+        std::fprintf(stderr, "uso: %s <archivo> [--device CARD:DEVICE]\n", argv[0]);
         return 1;
     }
 
@@ -55,7 +63,28 @@ int main(int argc, char** argv) {
     std::printf("duracion: %.2f s (%llu frames)\n", durationSeconds,
                 static_cast<unsigned long long>(totalFrames));
 
+    std::string deviceArg;
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--device" && i + 1 < argc) {
+            deviceArg = argv[++i];
+        }
+    }
+
     auto output = std::make_unique<backends::AlsaOutput>();
+    if (!deviceArg.empty()) {
+        const auto colon = deviceArg.find(':');
+        const int card = std::stoi(deviceArg.substr(0, colon));
+        const int device = std::stoi(deviceArg.substr(colon + 1));
+        output->selectDevice(card, device);
+
+        backends::AlsaOutput probe;
+        probe.selectDevice(card, device);
+        const bool exclusiveOk = probe.open(fmt, /*exclusiveMode=*/true);
+        probe.close();
+        std::printf("modo exclusivo (%d:%d): %s\n", card, device,
+                    exclusiveOk ? "si" : "no, cae a compartido");
+    }
+
     engine::RealtimePipeline pipeline;
     pipeline.configure(std::move(decoder), std::move(output));
 
