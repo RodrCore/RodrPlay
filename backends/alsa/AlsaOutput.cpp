@@ -27,6 +27,50 @@ bool toAlsaFormat(SampleFormat sf, snd_pcm_format_t& out) {
 
 } // namespace
 
+std::string hwDeviceString(int card, int device) {
+    return "hw:" + std::to_string(card) + "," + std::to_string(device);
+}
+
+std::vector<AlsaDeviceInfo> listAlsaPlaybackDevices() {
+    std::vector<AlsaDeviceInfo> devices;
+
+    int cardIndex = -1;
+    while (snd_card_next(&cardIndex) >= 0 && cardIndex >= 0) {
+        const std::string ctlName = "hw:" + std::to_string(cardIndex);
+        snd_ctl_t* ctl = nullptr;
+        if (snd_ctl_open(&ctl, ctlName.c_str(), 0) < 0) {
+            continue;
+        }
+
+        snd_ctl_card_info_t* cardInfo = nullptr;
+        snd_ctl_card_info_malloc(&cardInfo);
+        std::string cardId;
+        std::string cardName;
+        if (snd_ctl_card_info(ctl, cardInfo) >= 0) {
+            cardId = snd_ctl_card_info_get_id(cardInfo);
+            cardName = snd_ctl_card_info_get_name(cardInfo);
+        }
+        snd_ctl_card_info_free(cardInfo);
+
+        int deviceIndex = -1;
+        while (snd_ctl_pcm_next_device(ctl, &deviceIndex) >= 0 && deviceIndex >= 0) {
+            snd_pcm_info_t* info = nullptr;
+            snd_pcm_info_malloc(&info);
+            snd_pcm_info_set_device(info, deviceIndex);
+            snd_pcm_info_set_subdevice(info, 0);
+            snd_pcm_info_set_stream(info, SND_PCM_STREAM_PLAYBACK);
+            if (snd_ctl_pcm_info(ctl, info) >= 0) {
+                devices.push_back(AlsaDeviceInfo{cardIndex, deviceIndex, cardId, cardName});
+            }
+            snd_pcm_info_free(info);
+        }
+
+        snd_ctl_close(ctl);
+    }
+
+    return devices;
+}
+
 AlsaOutput::~AlsaOutput() {
     close();
 }

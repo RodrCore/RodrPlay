@@ -1,0 +1,3 @@
+add_executable(alsa_backend_tests alsa_device_test.cpp)
+target_link_libraries(alsa_backend_tests PRIVATE rodrplay_backend_alsa doctest)
+add_test(NAME alsa_backend_tests COMMAND alsa_backend_tests)

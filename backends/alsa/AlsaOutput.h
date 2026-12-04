@@ -2,9 +2,27 @@
 
 #include <alsa/asoundlib.h>
 
+#include <string>
+#include <vector>
+
 #include "engine/output/AudioOutput.h"
 
 namespace rodrplay::backends {
+
+// Una tarjeta/dispositivo de reproduccion ALSA real, como los lista `aplay -l`.
+struct AlsaDeviceInfo {
+    int card = -1;
+    int device = -1;
+    std::string cardId;
+    std::string cardName;
+};
+
+// Enumera los dispositivos de reproduccion ALSA reales (como `aplay -l`),
+// sin pasar por PipeWire/Pulse. Vacio si no hay hardware ALSA.
+std::vector<AlsaDeviceInfo> listAlsaPlaybackDevices();
+
+// "hw:<card>,<device>", el nombre de dispositivo ALSA de acceso directo.
+std::string hwDeviceString(int card, int device);
 
 // Backend de salida con ALSA (Linux). MVP: dispositivo "default", modo
 // compartido y escritura bloqueante; el modo exclusivo/bit-perfect (acceso
