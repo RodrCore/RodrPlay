@@ -2,7 +2,7 @@
 
 Reproductor de música de código abierto centrado en la calidad de audio, que también reproduce podcasts y audiolibros.
 
-Estado actual: Etapas 0, 1 y 2 cerradas. Etapa 0 (Cimientos) y Etapa 1 (MVP de reproducción en Android), ambas 2026-12-01 (`docs/stages/stage-0.md`, `docs/stages/stage-1.md`). Etapa 2 (Linux, salida ALSA), 2026-12-03 (`docs/stages/stage-2.md`). Etapa 2b (Windows, WASAPI compartido) en curso: código escrito y verificado por cross-compilación con MinGW-w64, pero sin probar audio real todavía por falta de máquina/VM Windows (`docs/stages/stage-2b.md`, incluye un gap de FFmpeg-para-Windows pendiente, anterior y no específico de WASAPI). La adaptación visual nativa por sistema (bordes de ventana, estilo de botones, tipografía) y que las plataformas se vean parecidas entre sí se decide en la Etapa 8, no antes.
+Estado actual: Etapas 0, 1, 2 y 2b cerradas. Etapa 0 (Cimientos) y Etapa 1 (MVP de reproducción en Android), ambas 2026-12-01 (`docs/stages/stage-0.md`, `docs/stages/stage-1.md`). Etapa 2 (Linux, salida ALSA), 2026-12-03 (`docs/stages/stage-2.md`). Etapa 2b (Windows, WASAPI compartido), 2026-12-04 (`docs/stages/stage-2b.md`): probado en una VM Windows 11 real, audio confirmado al oído en los 4 formatos; incluye `tools/fetch-ffmpeg-windows.ps1` (FFmpeg para Windows, antes un gap del proyecto) y la corrección de un bug real (`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM`) que solo audio real pudo revelar. Pendiente decidir si avanzar a la Etapa 3 (motor de calidad). La adaptación visual nativa por sistema (bordes de ventana, estilo de botones, tipografía) y que las plataformas se vean parecidas entre sí se decide en la Etapa 8, no antes.
 
 ## Prioridades (en orden)
 

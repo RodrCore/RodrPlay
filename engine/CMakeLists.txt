@@ -31,6 +31,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Android")
         "${FFMPEG_ANDROID_ROOT}/lib/libavcodec.a"
         "${FFMPEG_ANDROID_ROOT}/lib/libswresample.a"
         "${FFMPEG_ANDROID_ROOT}/lib/libavutil.a")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    # FFmpeg para Windows no tiene paquete de sistema (no hay apt): se descarga
+    # un build LGPL ya compilado con tools/fetch-ffmpeg-windows.ps1
+    # (docs/licenses/ffmpeg.md), no vcpkg ni Conan.
+    set(FFMPEG_WINDOWS_ROOT "${CMAKE_SOURCE_DIR}/build-ffmpeg-windows/win64" CACHE PATH
+        "Carpeta con include/ y lib/ de FFmpeg para Windows")
+    if(NOT EXISTS "${FFMPEG_WINDOWS_ROOT}/include/libavformat/avformat.h")
+        message(FATAL_ERROR "Falta FFmpeg para Windows en ${FFMPEG_WINDOWS_ROOT}. Correr tools/fetch-ffmpeg-windows.ps1 primero.")
+    endif()
+    target_include_directories(rodrplay_engine PUBLIC "${FFMPEG_WINDOWS_ROOT}/include")
+    # .dll.a: import libraries de MinGW-w64 (no las .lib de MSVC).
+    target_link_libraries(rodrplay_engine PUBLIC
+        "${FFMPEG_WINDOWS_ROOT}/lib/libavformat.dll.a"
+        "${FFMPEG_WINDOWS_ROOT}/lib/libavcodec.dll.a"
+        "${FFMPEG_WINDOWS_ROOT}/lib/libswresample.dll.a"
+        "${FFMPEG_WINDOWS_ROOT}/lib/libavutil.dll.a")
 else()
     # Host: paquetes del sistema (libavcodec-dev et al, ya instalados).
     find_package(PkgConfig REQUIRED)

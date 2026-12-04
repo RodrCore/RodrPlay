@@ -99,13 +99,6 @@ bool toWaveFormat(const AudioFormat& fmt, WAVEFORMATEXTENSIBLE& wfx) {
     return true;
 }
 
-SampleFormat fromWaveFormat(const WAVEFORMATEX& wfx) {
-    if (wfx.wBitsPerSample == 32) {
-        return SampleFormat::PCM_F32;
-    }
-    return SampleFormat::PCM_S16;
-}
-
 } // namespace
 
 WasapiOutput::~WasapiOutput() {
@@ -153,42 +146,24 @@ bool WasapiOutput::open(const AudioFormat& fmt, bool /*exclusiveMode*/) {
         return false;
     }
 
-    // El dispositivo puede no soportar el formato pedido en modo compartido:
-    // se intenta tal cual, y si no, se usa el formato de mezcla del motor de
-    // audio de Windows (siempre soportado). bit-perfect real es Etapa 3
-    // (modo exclusivo); en modo compartido Windows puede resamplear de
-    // todas formas, aun si IsFormatSupported devuelve que "soporta" el
-    // formato pedido.
-    WAVEFORMATEX* closestMatch = nullptr;
-    const HRESULT supportResult = audioClient_->IsFormatSupported(
-        AUDCLNT_SHAREMODE_SHARED, reinterpret_cast<WAVEFORMATEX*>(&wfx), &closestMatch);
-
-    WAVEFORMATEX* formatToUse = reinterpret_cast<WAVEFORMATEX*>(&wfx);
-    WAVEFORMATEX* mixFormat = nullptr;
-    if (supportResult != S_OK) {
-        if (closestMatch != nullptr) {
-            CoTaskMemFree(closestMatch);
-        }
-        if (FAILED(audioClient_->GetMixFormat(&mixFormat))) {
-            audioClient_->Release();
-            audioClient_ = nullptr;
-            return false;
-        }
-        formatToUse = mixFormat;
-    }
-
+    // El motor de audio de Windows casi nunca mezcla nativamente en el
+    // formato que pide un decoder (mono, 16 bits, 44.1 kHz): su "mix format"
+    // suele ser estereo/float32 a otra frecuencia. AUDCLNT_STREAMFLAGS_
+    // AUTOCONVERTPCM le pide al propio motor que inserte su conversor interno
+    // en vez de que este codigo reinterprete los bytes del decoder en el
+    // formato equivocado (sonaba a silencio/ruido: se detecto reproduciendo
+    // de verdad en una maquina Windows, no solo compilando). Igual de MVP que
+    // AlsaOutput/AAudioOutput: ninguno resamplea, el sistema lo hace.
+    constexpr DWORD kStreamFlags =
+        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
     // Buffer de 200 ms: mismo margen que AlsaOutput, para tolerar un hilo de
     // escritura bloqueante normal sin modo de baja latencia (Etapa 3).
     constexpr REFERENCE_TIME kBufferDuration = 200 * 10'000; // unidades de 100ns
-    const HRESULT initResult = audioClient_->Initialize(AUDCLNT_SHAREMODE_SHARED, 0,
-                                                        kBufferDuration, 0, formatToUse, nullptr);
+    const HRESULT initResult =
+        audioClient_->Initialize(AUDCLNT_SHAREMODE_SHARED, kStreamFlags, kBufferDuration, 0,
+                                 reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr);
 
-    format_.sampleRate = formatToUse->nSamplesPerSec;
-    format_.channels = static_cast<std::uint16_t>(formatToUse->nChannels);
-    format_.sampleFormat = fromWaveFormat(*formatToUse);
-    if (mixFormat != nullptr) {
-        CoTaskMemFree(mixFormat);
-    }
+    format_ = fmt;
 
     if (FAILED(initResult)) {
         audioClient_->Release();
