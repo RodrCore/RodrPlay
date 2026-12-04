@@ -1,0 +1,42 @@
+# Etapa 3 — Motor de calidad
+
+- Estado: pendiente
+- Fecha de inicio:
+- Fecha de cierre:
+
+## Objetivo
+
+Pasar de "se escucha bien" (Etapas 1, 2 y 2b, salida compartida/mezclada por el sistema) a bit-perfect real: cuando el hardware lo permita, la señal llega al DAC sin que el sistema operativo la toque (resample, mezcla, volumen). Es la prioridad 1 del proyecto (`CLAUDE.md`), así que esta etapa existe para cumplirla, no para añadir features nuevas.
+
+## Alcance
+
+- **Windows:** `WasapiOutput` en modo exclusivo (`AUDCLNT_SHAREMODE_EXCLUSIVE`), además del modo compartido que ya existe (Etapa 2b). Callback por evento en vez del sondeo actual.
+- **Linux:** acceso directo a ALSA (`hw:` en vez del dispositivo por defecto con dmix), evitando el resample/mezcla del sistema cuando el formato coincide con lo que el DAC acepta nativamente.
+- **Android:** salida USB directa al DAC (en vez de AAudio), para los dispositivos que lo soporten.
+- **Detección y priorización de DAC:** en cada plataforma, listar dispositivos de salida, leer sus formatos nativos soportados (frecuencia, bits, canales) y preferir un DAC externo sobre la salida integrada cuando ambos estén disponibles.
+- **Resampling con libsoxr:** solo cuando el formato de origen no sea nativo para el dispositivo elegido; si es nativo, bit-perfect sin pasar por libsoxr.
+- **Volumen sin tocar la señal en modo bit-perfect:** el control de volumen de la app no debe aplicarse a la señal cuando se está en modo exclusivo/bit-perfect (eso rompería "bit-perfect"); debe quedar indicado en la UI que el volumen del sistema/DAC es el que manda.
+- **Indicador de estado en la UI:** mostrar si la reproducción actual es bit-perfect, y si no lo es, por qué (dispositivo compartido, resample activo, formato no nativo).
+- **Pruebas bit-exact en CI:** comparar la salida de cada backend con un decodificador de referencia, para los formatos ya soportados (MP3, FLAC, WAV, AAC).
+
+## Fuera de alcance (backlog)
+
+- EQ paramétrico, ReplayGain, dithering, DSP reordenable, DSD — Etapa 4.
+- Biblioteca, TagLib, SQLite, carátulas, gapless — Etapa 5.
+- Adaptación visual nativa por sistema — Etapa 8 (sin cambios aquí).
+- iOS: el sistema no permite bit-perfect completo; queda fuera por limitación de plataforma, no por alcance (ver Etapa 9).
+
+## Criterio de salida
+
+- [ ] WASAPI exclusivo funcionando y confirmado al oído en Windows, con al menos un formato nativo (sin resample) y uno no nativo (con libsoxr).
+- [ ] ALSA directo (`hw:`) funcionando y confirmado al oído en Linux, mismas condiciones.
+- [ ] USB directo funcionando en al menos un dispositivo Android con DAC externo (o, si no hay hardware disponible para probarlo, el gap queda documentado explícitamente en "Notas" y no se marca como cumplido).
+- [ ] Detección de DAC externo implementada y verificada: cuando hay un DAC conectado, se prioriza sobre la salida integrada en las tres plataformas.
+- [ ] Resampling con libsoxr activo solo cuando el formato no es nativo para el dispositivo; pruebas que confirmen que en formato nativo no se resamplea.
+- [ ] Volumen de la app no toca la señal en modo bit-perfect (verificado: la salida es bit a bit igual con cualquier posición de volumen de la app).
+- [ ] UI muestra el estado real (bit-perfect o no, y por qué) durante la reproducción.
+- [ ] Pruebas bit-exact contra un decodificador de referencia corriendo en CI para MP3, FLAC, WAV y AAC.
+
+## Notas
+
+Esta etapa depende de hardware real para validarse (DAC externo en cada plataforma), igual que la Etapa 2b dependió de una VM Windows real. Si no hay DAC disponible para alguna plataforma al momento de probar, ese punto del criterio de salida queda explícitamente pendiente y documentado aquí, no se asume cumplido.
