@@ -81,20 +81,28 @@ AudioOutputCapabilities AlsaOutput::queryCapabilities() const {
         AudioFormat{0, 0, SampleFormat::PCM_S16},
         AudioFormat{0, 0, SampleFormat::PCM_F32},
     };
-    caps.supportsExclusiveMode = false; // Etapa 3
-    caps.supportsDoP = false;           // Etapa 4
-    caps.supportsNativeDSD = false;     // Etapa 4
+    caps.supportsExclusiveMode = !listAlsaPlaybackDevices().empty();
+    caps.supportsDoP = false;       // Etapa 4
+    caps.supportsNativeDSD = false; // Etapa 4
     return caps;
 }
 
-bool AlsaOutput::open(const AudioFormat& fmt, bool /*exclusiveMode*/) {
+void AlsaOutput::selectDevice(int card, int device) {
+    selectedDevice_ = {card, device};
+}
+
+bool AlsaOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
+    return exclusiveMode ? openExclusive(fmt) : openShared(fmt);
+}
+
+bool AlsaOutput::openShared(const AudioFormat& fmt) {
     snd_pcm_format_t alsaFormat;
     if (!toAlsaFormat(fmt.sampleFormat, alsaFormat)) {
         return false;
     }
 
-    // "default": dispositivo compartido del sistema (dmix), no el hardware
-    // directo. Acceso exclusivo al hardware ("hw:0") es Etapa 3.
+    // "default": dispositivo compartido del sistema (dmix/PipeWire), no el
+    // hardware directo. Acceso exclusivo al hardware es openExclusive().
     if (snd_pcm_open(&pcm_, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0) {
         pcm_ = nullptr;
         return false;
@@ -119,6 +127,46 @@ bool AlsaOutput::open(const AudioFormat& fmt, bool /*exclusiveMode*/) {
     format_.sampleRate = negotiatedRate;
     format_.channels = fmt.channels;
     format_.sampleFormat = fmt.sampleFormat;
+    return true;
+}
+
+bool AlsaOutput::openExclusive(const AudioFormat& fmt) {
+    snd_pcm_format_t alsaFormat;
+    if (!toAlsaFormat(fmt.sampleFormat, alsaFormat)) {
+        return false;
+    }
+
+    const auto [card, device] = selectedDevice_.value_or(std::pair{0, 0});
+    const std::string deviceName = hwDeviceString(card, device);
+
+    // hw: directo: sin dmix ni PipeWire, formato exacto (ver mas abajo), sin
+    // resample por software. Si no esta disponible o el formato no calza
+    // exacto, falla limpio para que el caller caiga a openShared().
+    if (snd_pcm_open(&pcm_, deviceName.c_str(), SND_PCM_STREAM_PLAYBACK, 0) < 0) {
+        pcm_ = nullptr;
+        return false;
+    }
+
+    snd_pcm_hw_params_t* hwParams = nullptr;
+    snd_pcm_hw_params_malloc(&hwParams);
+    const bool negotiated =
+        snd_pcm_hw_params_any(pcm_, hwParams) >= 0 &&
+        snd_pcm_hw_params_set_access(pcm_, hwParams, SND_PCM_ACCESS_RW_INTERLEAVED) >= 0 &&
+        snd_pcm_hw_params_set_format(pcm_, hwParams, alsaFormat) >= 0 &&
+        snd_pcm_hw_params_set_channels(pcm_, hwParams, fmt.channels) >= 0 &&
+        // dir=0: tasa exacta, no la mas cercana (_near) -- si el hardware no
+        // la soporta tal cual, esto falla en vez de resamplear en silencio.
+        snd_pcm_hw_params_set_rate(pcm_, hwParams, fmt.sampleRate, 0) >= 0 &&
+        snd_pcm_hw_params(pcm_, hwParams) >= 0;
+    snd_pcm_hw_params_free(hwParams);
+
+    if (!negotiated || snd_pcm_prepare(pcm_) < 0) {
+        snd_pcm_close(pcm_);
+        pcm_ = nullptr;
+        return false;
+    }
+
+    format_ = fmt;
     return true;
 }
 

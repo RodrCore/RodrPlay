@@ -2,7 +2,9 @@
 
 #include <alsa/asoundlib.h>
 
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "engine/output/AudioOutput.h"
@@ -37,9 +39,19 @@ public:
     engine::AudioFormat format() const override;
     void close() override;
 
+    // Tarjeta/dispositivo a usar en modo exclusivo. Llamar antes de open();
+    // si no se llama, open(..., exclusiveMode=true) usa el default puro de
+    // ALSA (tarjeta 0, dispositivo 0) -- no es necesariamente la salida activa
+    // del sistema en un escritorio con PipeWire/Pulse (ver AlsaOutput.cpp).
+    void selectDevice(int card, int device);
+
 private:
+    bool openShared(const engine::AudioFormat& format);
+    bool openExclusive(const engine::AudioFormat& format);
+
     snd_pcm_t* pcm_ = nullptr;
     engine::AudioFormat format_{};
+    std::optional<std::pair<int, int>> selectedDevice_;
 };
 
 } // namespace rodrplay::backends
