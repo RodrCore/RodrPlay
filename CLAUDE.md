@@ -67,6 +67,12 @@ No adelantar funciones de etapas posteriores mientras la etapa actual no cumpla 
 - Ningún cambio de dispositivo o formato se hace en el hilo de audio; se pide al hilo de control y se aplica en un punto seguro.
 - Cada etapa del pipeline debe medir su latencia y su uso de CPU. Si una etapa empeora esas métricas, la PR no se aprueba.
 
+### Rendimiento por plataforma
+
+- La app se optimiza para el sistema en el que corre, no con una capa genérica a la fuerza: en Linux, eso significa ALSA directo y las herramientas nativas del sistema antes que abstracciones que agreguen trabajo innecesario. Lo mismo vale para Windows, Android, macOS e iOS cuando les toque su etapa: cada backend aprovecha lo que esa plataforma ofrece de forma nativa y eficiente, no una solución genérica compartida a la fuerza.
+- No gastar CPU, memoria ni batería más de lo necesario: ningún componente hace trabajo que su resultado no necesita (p. ej., no crear un resampler si el formato ya es nativo, no sondear más seguido de lo que hace falta).
+- El código compartido entre plataformas (motor, DSP) se diseña para ser eficiente en todas; lo específico de cada sistema (acceso a dispositivos, hilos, notificaciones, ahorro de batería) se ajusta a lo que esa plataforma ofrece, no a un mínimo común denominador.
+
 ### Arquitectura
 
 - Las dependencias van en una sola dirección: `ui → core → engine`, y los backends implementan la interfaz `AudioOutput` del motor.
