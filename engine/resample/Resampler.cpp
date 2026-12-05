@@ -1,0 +1,54 @@
+#include "engine/resample/Resampler.h"
+
+#include <soxr.h>
+
+namespace rodrplay::engine {
+
+Resampler::Resampler(unsigned channels, unsigned inputRate, unsigned outputRate)
+    : channels_(channels) {
+    if (channels == 0 || inputRate == 0 || outputRate == 0) {
+        return;
+    }
+
+    const soxr_io_spec_t ioSpec = soxr_io_spec(SOXR_INT16_I, SOXR_INT16_I);
+    const soxr_quality_spec_t qualitySpec = soxr_quality_spec(SOXR_HQ, 0);
+    // 1 hilo: ver CLAUDE.md, "Rendimiento por plataforma" (no gastar mas
+    // CPU de la que el formato tipico, estereo, necesita).
+    const soxr_runtime_spec_t runtimeSpec = soxr_runtime_spec(1);
+
+    soxr_error_t error = nullptr;
+    soxr_t resampler = soxr_create(inputRate, outputRate, channels, &error, &ioSpec, &qualitySpec,
+                                    &runtimeSpec);
+    if (error != nullptr) {
+        return;
+    }
+    soxr_ = resampler;
+}
+
+Resampler::~Resampler() {
+    if (soxr_ != nullptr) {
+        soxr_delete(static_cast<soxr_t>(soxr_));
+    }
+}
+
+bool Resampler::valid() const {
+    return soxr_ != nullptr;
+}
+
+Resampler::Result Resampler::process(std::span<const std::int16_t> input, std::span<std::int16_t> output) {
+    Result result;
+    if (soxr_ == nullptr || channels_ == 0) {
+        return result;
+    }
+
+    const std::size_t ilen = input.size() / channels_;
+    const std::size_t olen = output.size() / channels_;
+    std::size_t idone = 0;
+    std::size_t odone = 0;
+    soxr_process(static_cast<soxr_t>(soxr_), input.data(), ilen, &idone, output.data(), olen, &odone);
+    result.framesConsumed = idone;
+    result.framesProduced = odone;
+    return result;
+}
+
+} // namespace rodrplay::engine

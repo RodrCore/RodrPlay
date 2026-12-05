@@ -52,4 +52,12 @@ else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
     target_link_libraries(rodrplay_engine PUBLIC PkgConfig::FFMPEG)
+
+    # libsoxr para resampling de alta calidad (Etapa 3): paquete del sistema
+    # (libsoxr-dev), igual que FFmpeg arriba. Todavia no hay build de libsoxr
+    # para Android/Windows (pieza separada); por eso Resampler.cpp solo se
+    # compila para el host.
+    pkg_check_modules(SOXR REQUIRED IMPORTED_TARGET soxr)
+    target_sources(rodrplay_engine PRIVATE resample/Resampler.cpp)
+    target_link_libraries(rodrplay_engine PUBLIC PkgConfig::SOXR)
 endif()
