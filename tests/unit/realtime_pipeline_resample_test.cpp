@@ -25,13 +25,18 @@ public:
         return frames * channels * bytesPerSample;
     }
 
-    explicit FiniteDecoder(std::size_t frames)
-        : totalFrames_(frames), data_(sourceBytes(frames, kChannels, kBytesPerSample)) {
-        for (std::size_t i = 0; i < data_.size(); i += sizeof(std::int16_t)) {
+    // Misma secuencia que llena el decoder: expuesta para que las pruebas
+    // puedan comparar los bytes exactos, no solo su cantidad.
+    static std::vector<std::byte> generate(std::size_t frames) {
+        std::vector<std::byte> data(sourceBytes(frames, kChannels, kBytesPerSample));
+        for (std::size_t i = 0; i < data.size(); i += sizeof(std::int16_t)) {
             const std::int16_t sample = static_cast<std::int16_t>((i % 2000) - 1000);
-            std::memcpy(&data_[i], &sample, sizeof(sample));
+            std::memcpy(&data[i], &sample, sizeof(sample));
         }
+        return data;
     }
+
+    explicit FiniteDecoder(std::size_t frames) : totalFrames_(frames), data_(generate(frames)) {}
 
     bool open(const std::string&) override { return true; }
     AudioFormat format() const override { return {44100, kChannels, SampleFormat::PCM_S16}; }
@@ -54,6 +59,23 @@ private:
     std::size_t totalFrames_;
     std::vector<std::byte> data_;
     std::size_t offset_ = 0;
+};
+
+// Decoder fake con formato configurable, sin datos reales: alcanza para
+// probar configure() (no llama start()/decode()).
+class FixedFormatDecoder final : public Decoder {
+public:
+    explicit FixedFormatDecoder(AudioFormat fmt) : format_(fmt) {}
+
+    bool open(const std::string&) override { return true; }
+    AudioFormat format() const override { return format_; }
+    std::size_t decode(std::span<std::byte>) override { return 0; }
+    bool seek(std::uint64_t) override { return true; }
+    std::uint64_t totalFrames() const override { return 0; }
+    void close() override {}
+
+private:
+    AudioFormat format_;
 };
 
 // AudioOutput fake: negocia una tasa configurable y siempre abre con exito;
@@ -85,6 +107,7 @@ public:
     void close() override {}
 
     std::size_t writtenBytes() const { return written_.size(); }
+    const std::vector<std::byte>& writtenData() const { return written_; }
     AudioFormat lastOpenFormat() const { return lastOpenFormat_; }
     bool lastOpenExclusive() const { return lastOpenExclusive_; }
     bool negotiateCalled() const { return negotiateCalled_; }
@@ -161,8 +184,7 @@ TEST_CASE("formato nativo no crea resampler y no altera los bytes") {
 
     CHECK(outputPtr->negotiateCalled());
     CHECK(outputPtr->lastOpenFormat().sampleRate == 44100);
-    CHECK(outputPtr->writtenBytes() ==
-          FiniteDecoder::sourceBytes(sourceFrames, FiniteDecoder::kChannels, FiniteDecoder::kBytesPerSample));
+    CHECK(outputPtr->writtenData() == FiniteDecoder::generate(sourceFrames));
 }
 
 TEST_CASE("tasa no nativa resamplea y framesPlayed cuenta frames de la fuente") {
@@ -179,6 +201,30 @@ TEST_CASE("tasa no nativa resamplea y framesPlayed cuenta frames de la fuente") 
 
     CHECK(outputPtr->lastOpenFormat().sampleRate == 48000);
     CHECK(pipeline.framesPlayed() == sourceFrames);
+
+    // Prueba que el resampler de verdad transformo la senal, no que la dejo
+    // pasar igual: 44100->48000 debe producir ~1.088x los bytes de origen
+    // (margen +-5% por la latencia del filtro), nunca los 16384 bytes
+    // (4096 frames * 2 canales * 2 bytes) que serian un passthrough.
+    constexpr std::size_t idealBytes = sourceFrames * 2 * 2 * 48000 / 44100;
+    CHECK(outputPtr->writtenBytes() >= idealBytes * 95 / 100);
+    CHECK(outputPtr->writtenBytes() <= idealBytes * 105 / 100);
+}
+
+TEST_CASE("formato PCM_F32 no crea resampler aunque haya tasa no nativa") {
+    // El resampler solo sabe trabajar en S16 (unico formato que
+    // FFmpegDecoder produce hoy); con otro formato (p. ej. WavDecoder en
+    // PCM_F32) nunca debe consultarse negotiateExclusiveRate() ni crearse
+    // un resampler, o los bytes se interpretarian como el tipo equivocado.
+    auto decoder = std::make_unique<FixedFormatDecoder>(AudioFormat{44100, 2, SampleFormat::PCM_F32});
+    auto output = std::make_unique<RateAwareOutput>(/*negotiatedRate=*/48000u);
+    RateAwareOutput* outputPtr = output.get();
+
+    RealtimePipeline pipeline;
+    pipeline.configure(std::move(decoder), std::move(output));
+
+    CHECK_FALSE(outputPtr->negotiateCalled());
+    CHECK(outputPtr->lastOpenFormat().sampleRate == 44100);
 }
 
 TEST_CASE("open exclusivo a la tasa negociada falla: cae a compartido con la tasa original, sin resampler") {

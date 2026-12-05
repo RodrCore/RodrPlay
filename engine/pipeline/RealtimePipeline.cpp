@@ -21,11 +21,19 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     AudioFormat outputFmt = fmt;
     resampler_.reset();
 
-    if (const auto negotiatedRate = output_->negotiateExclusiveRate(fmt)) {
-        auto resampler = std::make_unique<Resampler>(fmt.channels, fmt.sampleRate, *negotiatedRate);
-        if (resampler->valid()) {
-            resampler_ = std::move(resampler);
-            outputFmt.sampleRate = *negotiatedRate;
+    // El resampler solo sabe trabajar en S16 (unico formato que
+    // FFmpegDecoder produce hoy, ver CLAUDE.md/stage-3.md); en cualquier
+    // otro formato (p. ej. PCM_F32 de WavDecoder) resamplear como si fuera
+    // S16 interpretaria la mitad de muestras como el doble de canales, y
+    // produciria ruido a volumen completo. Sin resampler, el camino sigue
+    // siendo el de antes de esta pieza: solo exclusivo nativo o compartido.
+    if (fmt.sampleFormat == SampleFormat::PCM_S16) {
+        if (const auto negotiatedRate = output_->negotiateExclusiveRate(fmt)) {
+            auto resampler = std::make_unique<Resampler>(fmt.channels, fmt.sampleRate, *negotiatedRate);
+            if (resampler->valid()) {
+                resampler_ = std::move(resampler);
+                outputFmt.sampleRate = *negotiatedRate;
+            }
         }
     }
 
@@ -45,6 +53,20 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
         const std::size_t resampledFrameCapacity =
             (kDecodeChunkFrames * outputFmt.sampleRate) / fmt.sampleRate + kDecodeChunkFrames;
         resampledChunk_.assign(resampledFrameCapacity * outBytesPerFrame, std::byte{0});
+
+        // Calentamiento en el hilo de control: medido con un contador de
+        // malloc/calloc/realloc que libsoxr asigna internamente en sus dos
+        // primeras llamadas a process() (crecimiento perezoso de sus
+        // buffers internos), no en las siguientes, siempre que el tamano
+        // del chunk sea el mismo. Sin esto, esas asignaciones ocurririan
+        // dentro de audioLoop() (hilo de tiempo real), violando la regla
+        // "el hilo de audio no reserva memoria".
+        std::vector<std::int16_t> warmupInput(kDecodeChunkFrames * fmt.channels, 0);
+        const auto warmupOutSpan = std::span<std::int16_t>(
+            reinterpret_cast<std::int16_t*>(resampledChunk_.data()), resampledChunk_.size() / sizeof(std::int16_t));
+        for (int i = 0; i < 2; ++i) {
+            resampler_->process(warmupInput, warmupOutSpan);
+        }
     } else {
         resampledChunk_.clear();
     }

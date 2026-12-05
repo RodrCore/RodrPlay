@@ -31,6 +31,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Android")
         "${FFMPEG_ANDROID_ROOT}/lib/libavcodec.a"
         "${FFMPEG_ANDROID_ROOT}/lib/libswresample.a"
         "${FFMPEG_ANDROID_ROOT}/lib/libavutil.a")
+    # Todavia no hay build de libsoxr para Android (ver rama host abajo):
+    # stub que mantiene el link, sin resampling real.
+    target_sources(rodrplay_engine PRIVATE resample/ResamplerStub.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     # FFmpeg para Windows no tiene paquete de sistema (no hay apt): se descarga
     # un build LGPL ya compilado con tools/fetch-ffmpeg-windows.ps1
@@ -47,6 +50,9 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
         "${FFMPEG_WINDOWS_ROOT}/lib/libavcodec.dll.a"
         "${FFMPEG_WINDOWS_ROOT}/lib/libswresample.dll.a"
         "${FFMPEG_WINDOWS_ROOT}/lib/libavutil.dll.a")
+    # Todavia no hay build de libsoxr para Windows (ver rama host abajo):
+    # stub que mantiene el link, sin resampling real.
+    target_sources(rodrplay_engine PRIVATE resample/ResamplerStub.cpp)
 else()
     # Host: paquetes del sistema (libavcodec-dev et al, ya instalados).
     find_package(PkgConfig REQUIRED)
