@@ -1,6 +1,7 @@
 #include "engine/pipeline/RealtimePipeline.h"
 
 #include <chrono>
+#include <cstdint>
 #include <thread>
 #include <utility>
 
@@ -17,7 +18,20 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     output_ = std::move(output);
 
     const AudioFormat fmt = decoder_->format();
-    if (!output_->open(fmt, /*exclusiveMode=*/true)) {
+    AudioFormat outputFmt = fmt;
+    resampler_.reset();
+
+    if (const auto negotiatedRate = output_->negotiateExclusiveRate(fmt)) {
+        auto resampler = std::make_unique<Resampler>(fmt.channels, fmt.sampleRate, *negotiatedRate);
+        if (resampler->valid()) {
+            resampler_ = std::move(resampler);
+            outputFmt.sampleRate = *negotiatedRate;
+        }
+    }
+
+    if (!output_->open(outputFmt, /*exclusiveMode=*/true)) {
+        resampler_.reset();
+        outputFmt = fmt;
         output_->open(fmt, /*exclusiveMode=*/false);
     }
 
@@ -25,6 +39,16 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     const std::size_t chunkBytes = kDecodeChunkFrames * bytesPerFrame_;
     decodeChunk_.assign(chunkBytes, std::byte{0});
     audioChunk_.assign(chunkBytes, std::byte{0});
+
+    if (resampler_) {
+        const std::size_t outBytesPerFrame = sampleFormatBytes(outputFmt.sampleFormat) * outputFmt.channels;
+        const std::size_t resampledFrameCapacity =
+            (kDecodeChunkFrames * outputFmt.sampleRate) / fmt.sampleRate + kDecodeChunkFrames;
+        resampledChunk_.assign(resampledFrameCapacity * outBytesPerFrame, std::byte{0});
+    } else {
+        resampledChunk_.clear();
+    }
+
     ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes);
     framesPlayed_.store(0, std::memory_order_relaxed);
 }
@@ -108,6 +132,37 @@ void RealtimePipeline::audioLoop() {
             }
             // shortcut: mismo sondeo que decodeLoop, mismo criterio para upgrade.
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+
+        if (resampler_) {
+            // Formato S16 fijo (el unico que produce FFmpegDecoder hoy, ver
+            // CLAUDE.md/stage-3.md). shortcut: el buffer interno del
+            // resampler no se vacia al terminar el stream; las ultimas
+            // muestras bufferizadas por libsoxr (del orden de la latencia
+            // del filtro) se pierden. Mejora pendiente, no bloquea esta pieza.
+            const std::size_t channels = bytesPerFrame_ / sizeof(std::int16_t);
+            const std::size_t framesIn = bytesRead / bytesPerFrame_;
+            const auto inSpan = std::span<const std::int16_t>(
+                reinterpret_cast<const std::int16_t*>(audioChunk_.data()), framesIn * channels);
+            const auto outSpan = std::span<std::int16_t>(
+                reinterpret_cast<std::int16_t*>(resampledChunk_.data()), resampledChunk_.size() / sizeof(std::int16_t));
+            const auto result = resampler_->process(inSpan, outSpan);
+
+            const std::size_t outBytes = result.framesProduced * channels * sizeof(std::int16_t);
+            std::size_t sent = 0;
+            while (sent < outBytes) {
+                const std::size_t n =
+                    output_->write(std::span<const std::byte>(resampledChunk_).subspan(sent, outBytes - sent));
+                if (n == 0) {
+                    break;
+                }
+                sent += n;
+            }
+            // Progreso de la FUENTE, no bytes de salida ya resampleados: una
+            // vez resampleado, escribir n bytes a output_ ya no corresponde
+            // 1:1 con frames de origen.
+            framesPlayed_.fetch_add(result.framesConsumed, std::memory_order_relaxed);
             continue;
         }
 

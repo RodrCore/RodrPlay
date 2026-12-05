@@ -8,6 +8,7 @@ add_executable(engine_tests
     wav_decoder_test.cpp
     ffmpeg_decoder_test.cpp
     realtime_pipeline_fallback_test.cpp
+    realtime_pipeline_resample_test.cpp
     resampler_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)

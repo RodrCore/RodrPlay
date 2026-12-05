@@ -7,6 +7,7 @@
 
 #include "engine/pipeline/Pipeline.h"
 #include "engine/pipeline/RingBuffer.h"
+#include "engine/resample/Resampler.h"
 
 namespace rodrplay::engine {
 
@@ -35,6 +36,9 @@ private:
     std::vector<std::byte> decodeChunk_;
     std::vector<std::byte> audioChunk_;
     std::size_t bytesPerFrame_ = 0;
+
+    std::unique_ptr<Resampler> resampler_;
+    std::vector<std::byte> resampledChunk_;
 
     std::thread decodeThread_;
     std::thread audioThread_;
