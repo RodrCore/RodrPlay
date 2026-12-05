@@ -79,7 +79,16 @@ int main(int argc, char** argv) {
 
         backends::AlsaOutput probe;
         probe.selectDevice(card, device);
-        const bool exclusiveOk = probe.open(fmt, /*exclusiveMode=*/true);
+        engine::AudioFormat probeFmt = fmt;
+        if (const auto negotiatedRate = probe.negotiateExclusiveRate(fmt)) {
+            std::printf("tasa nativa de %d:%d: %u Hz (origen %u Hz, se resamplea con libsoxr)\n", card,
+                        device, *negotiatedRate, fmt.sampleRate);
+            probeFmt.sampleRate = *negotiatedRate;
+        } else {
+            std::printf("tasa nativa de %d:%d: igual que el origen (%u Hz) o no se pudo negociar\n", card,
+                        device, fmt.sampleRate);
+        }
+        const bool exclusiveOk = probe.open(probeFmt, /*exclusiveMode=*/true);
         probe.close();
         std::printf("modo exclusivo (%d:%d): %s\n", card, device,
                     exclusiveOk ? "si" : "no, cae a compartido");
