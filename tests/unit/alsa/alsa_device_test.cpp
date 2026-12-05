@@ -55,3 +55,24 @@ TEST_CASE("open exclusivo sin selectDevice no elige tarjeta 0 en silencio") {
     const AudioFormat fmt{48000, 2, SampleFormat::PCM_S16};
     CHECK_FALSE(out.open(fmt, /*exclusiveMode=*/true));
 }
+
+TEST_CASE("negotiateExclusiveRate sin selectDevice devuelve nullopt") {
+    AlsaOutput out;
+    const auto rate = out.negotiateExclusiveRate({48000, 2, SampleFormat::PCM_S16});
+    CHECK_FALSE(rate.has_value());
+}
+
+TEST_CASE("negotiateExclusiveRate con el formato nativo de la tarjeta devuelve nullopt") {
+    AlsaOutput out;
+    out.selectDevice(0, 0);
+    const auto rate = out.negotiateExclusiveRate({48000, 2, SampleFormat::PCM_S16});
+    CHECK_FALSE(rate.has_value());
+}
+
+TEST_CASE("negotiateExclusiveRate con una tasa no nativa devuelve la tasa real de la tarjeta") {
+    AlsaOutput out;
+    out.selectDevice(0, 0);
+    const auto rate = out.negotiateExclusiveRate({44100, 2, SampleFormat::PCM_S16});
+    REQUIRE(rate.has_value());
+    CHECK(*rate == 48000);
+}

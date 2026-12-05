@@ -91,6 +91,47 @@ void AlsaOutput::selectDevice(int card, int device) {
     selectedDevice_ = {card, device};
 }
 
+std::optional<unsigned> AlsaOutput::negotiateExclusiveRate(const AudioFormat& fmt) const {
+    // Mismo criterio que openExclusive: sin tarjeta elegida a proposito, no
+    // hay consulta (no adivinar una tarjeta por defecto).
+    if (!selectedDevice_) {
+        return std::nullopt;
+    }
+
+    snd_pcm_format_t alsaFormat;
+    if (!toAlsaFormat(fmt.sampleFormat, alsaFormat)) {
+        return std::nullopt;
+    }
+
+    const auto [card, device] = *selectedDevice_;
+    const std::string deviceName = hwDeviceString(card, device);
+
+    // Handle de solo consulta: se abre, se negocia y se cierra sin llegar a
+    // snd_pcm_hw_params() ni snd_pcm_prepare(), para no comprometer el
+    // dispositivo (no es un open() real).
+    snd_pcm_t* probe = nullptr;
+    if (snd_pcm_open(&probe, deviceName.c_str(), SND_PCM_STREAM_PLAYBACK, 0) < 0) {
+        return std::nullopt;
+    }
+
+    snd_pcm_hw_params_t* hwParams = nullptr;
+    snd_pcm_hw_params_malloc(&hwParams);
+    unsigned int negotiatedRate = fmt.sampleRate;
+    const bool ok =
+        snd_pcm_hw_params_any(probe, hwParams) >= 0 &&
+        snd_pcm_hw_params_set_access(probe, hwParams, SND_PCM_ACCESS_RW_INTERLEAVED) >= 0 &&
+        snd_pcm_hw_params_set_format(probe, hwParams, alsaFormat) >= 0 &&
+        snd_pcm_hw_params_set_channels(probe, hwParams, fmt.channels) >= 0 &&
+        snd_pcm_hw_params_set_rate_near(probe, hwParams, &negotiatedRate, nullptr) >= 0;
+    snd_pcm_hw_params_free(hwParams);
+    snd_pcm_close(probe);
+
+    if (!ok) {
+        return std::nullopt;
+    }
+    return negotiatedRate == fmt.sampleRate ? std::nullopt : std::make_optional(negotiatedRate);
+}
+
 bool AlsaOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
     return exclusiveMode ? openExclusive(fmt) : openShared(fmt);
 }

@@ -34,6 +34,12 @@ public:
     ~AlsaOutput() override;
 
     engine::AudioOutputCapabilities queryCapabilities() const override;
+
+    // Ver AudioOutput::negotiateExclusiveRate. Sin selectDevice() previo,
+    // siempre std::nullopt (mismo criterio que openExclusive: no adivinar
+    // tarjeta).
+    std::optional<unsigned> negotiateExclusiveRate(const engine::AudioFormat& format) const override;
+
     bool open(const engine::AudioFormat& format, bool exclusiveMode) override;
     std::size_t write(std::span<const std::byte> frames) override;
     engine::AudioFormat format() const override;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -30,6 +31,16 @@ public:
 
     // Queries the device without opening it, for DAC negotiation.
     virtual AudioOutputCapabilities queryCapabilities() const = 0;
+
+    // Si el dispositivo no acepta exactamente format.sampleRate en modo
+    // exclusivo pero si otra tasa fija, la devuelve para que el caller
+    // decida resamplear. std::nullopt si ya es nativo, o si no se puede
+    // evaluar (p. ej. sin dispositivo seleccionado) — en ambos casos el
+    // caller sigue con open(format, true) como hoy, sin resampler.
+    // Consulta: no deja el dispositivo abierto para reproducir.
+    virtual std::optional<unsigned> negotiateExclusiveRate(const AudioFormat& format) const {
+        return std::nullopt;
+    }
 
     // Opens the device in the given format and pre-allocates everything
     // write() will need. Runs on the control thread.
