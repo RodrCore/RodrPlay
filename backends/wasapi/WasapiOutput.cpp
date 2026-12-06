@@ -14,6 +14,9 @@
 #include <functiondiscoverykeys_devpkey.h>
 #undef INITGUID
 
+#include <avrt.h>
+
+#include <algorithm>
 #include <cstring>
 
 #include "engine/format/AudioFormat.h"
@@ -49,6 +52,31 @@ struct ComThreadGuard {
 
 void ensureComOnThisThread() {
     thread_local ComThreadGuard guard;
+    (void)guard;
+}
+
+// MMCSS "Pro Audio": el planificador de Windows trata al hilo de audio como
+// de baja latencia (sin esto, un hilo normal llegaba tarde a buffers de
+// ~10 ms en la VM de pruebas). Se pide en la primera write() del hilo y se
+// revierte solo al salir. shortcut: AvSetMmThreadCharacteristics corre en el
+// primer write() del hilo de audio (puede asignar una vez); lo correcto es
+// pedirlo al arrancar el hilo, pero RealtimePipeline no da hook para eso.
+// Si falla (handle 0), el audio sigue con prioridad normal.
+struct MmcssGuard {
+    HANDLE handle = nullptr;
+    MmcssGuard() {
+        DWORD taskIndex = 0;
+        handle = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
+    }
+    ~MmcssGuard() {
+        if (handle != nullptr) {
+            AvRevertMmThreadCharacteristics(handle);
+        }
+    }
+};
+
+void ensureMmcssOnThisThread() {
+    thread_local MmcssGuard guard;
     (void)guard;
 }
 
@@ -108,6 +136,7 @@ namespace {
 
 constexpr REFERENCE_TIME kSharedBufferDuration = 200 * 10'000; // 200 ms, unidades de 100ns
 constexpr DWORD kEventTimeoutMs = 1000;
+constexpr REFERENCE_TIME kPreferredExclusivePeriod = 50 * 10'000; // 50 ms
 
 std::string wideToUtf8(const wchar_t* w) {
     const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
@@ -319,28 +348,48 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
         return false;
     }
 
-    REFERENCE_TIME period = 0;
+    REFERENCE_TIME defaultPeriod = 0;
     REFERENCE_TIME minPeriod = 0;
-    if (FAILED(audioClient_->GetDevicePeriod(&period, &minPeriod))) {
+    if (FAILED(audioClient_->GetDevicePeriod(&defaultPeriod, &minPeriod))) {
         return false;
     }
-    // Exclusivo con evento exige periodicidad == duracion.
-    HRESULT hr = audioClient_->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                                          period, period, reinterpret_cast<WAVEFORMATEX*>(&wfx),
-                                          nullptr);
-    if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
-        // El driver exige un buffer alineado: el cliente ya no sirve tras el
-        // fallo, hay que pedir el tamano alineado, recrearlo y reintentar.
-        UINT32 alignedFrames = 0;
-        audioClient_->GetBufferSize(&alignedFrames);
-        audioClient_->Release();
-        audioClient_ = activateClient();
-        if (audioClient_ == nullptr || alignedFrames == 0) {
-            return false;
-        }
-        period = static_cast<REFERENCE_TIME>(10'000'000.0 * alignedFrames / fmt.sampleRate + 0.5);
+
+    // Exclusivo con evento exige periodicidad == duracion. El periodo por
+    // defecto del driver (~10 ms) es demasiado justo para un hilo de
+    // prioridad normal: probado en la VM, 3-5 buffers tarde (cortes
+    // audibles) por cada 3 s de audio. Se prefiere kPreferredExclusivePeriod
+    // (reproduccion de musica, no necesita baja latencia) y se cae al
+    // periodo por defecto si el driver no lo acepta.
+    const REFERENCE_TIME candidates[] = {std::max(kPreferredExclusivePeriod, defaultPeriod), defaultPeriod};
+    HRESULT hr = E_FAIL;
+    for (const REFERENCE_TIME candidate : candidates) {
+        REFERENCE_TIME period = candidate;
         hr = audioClient_->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
                                       period, period, reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr);
+        if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
+            // El driver exige un buffer alineado: el cliente ya no sirve tras
+            // el fallo, hay que pedir el tamano alineado, recrearlo y
+            // reintentar.
+            UINT32 alignedFrames = 0;
+            audioClient_->GetBufferSize(&alignedFrames);
+            audioClient_->Release();
+            audioClient_ = activateClient();
+            if (audioClient_ == nullptr || alignedFrames == 0) {
+                return false;
+            }
+            period = static_cast<REFERENCE_TIME>(10'000'000.0 * alignedFrames / fmt.sampleRate + 0.5);
+            hr = audioClient_->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                          period, period, reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr);
+        }
+        if (SUCCEEDED(hr)) {
+            break;
+        }
+        // Un Initialize fallido deja el cliente inservible: uno nuevo para el siguiente intento.
+        audioClient_->Release();
+        audioClient_ = activateClient();
+        if (audioClient_ == nullptr) {
+            return false;
+        }
     }
     if (FAILED(hr)) {
         return false;
@@ -372,6 +421,7 @@ std::size_t WasapiOutput::write(std::span<const std::byte> frames) {
         return 0;
     }
     ensureComOnThisThread();
+    ensureMmcssOnThisThread();
     return exclusive_ ? writeExclusive(frames) : writeShared(frames);
 }
 
@@ -425,9 +475,12 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
         }
 
         // Buffer completo: esperar el evento del motor y entregarlo entero.
+        // Si el evento ya esta senalado, llegamos tarde (posible corte).
         // Si falla, este tramo sigue en staging_ pero no se cuenta como
         // consumido, asi que el caller lo reintenta.
-        if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
+        if (WaitForSingleObject(static_cast<HANDLE>(event_), 0) == WAIT_OBJECT_0) {
+            lateBuffers_.fetch_add(1, std::memory_order_relaxed);
+        } else if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
             stagedBytes_ -= n;
             return consumed - n;
         }
@@ -464,22 +517,47 @@ void WasapiOutput::releaseAll() {
     stagedBytes_ = 0;
 }
 
+// Corre en el hilo de control (open/close), nunca en el de audio: puede
+// bloquear hasta ~3 periodos para no cortar el final de la cancion.
+void WasapiOutput::drain() {
+    if (renderClient_ == nullptr) {
+        return;
+    }
+    if (exclusive_) {
+        // El buffer exclusivo se repite si el driver se queda sin datos: se
+        // entrega la cola parcial (o silencio si no hay) y se espera a que
+        // el motor la consuma (dos eventos: empieza y termina de sonar).
+        if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
+            return;
+        }
+        std::memset(staging_.data() + stagedBytes_, 0, staging_.size() - stagedBytes_);
+        BYTE* data = nullptr;
+        if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
+            return;
+        }
+        std::memcpy(data, staging_.data(), staging_.size());
+        renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
+        stagedBytes_ = 0;
+        for (int i = 0; i < 2; ++i) {
+            if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
+                return;
+            }
+        }
+    } else {
+        // Compartido: esperar a que el motor vacie el buffer (maximo su
+        // duracion total); Stop() inmediato cortaba hasta 200 ms del final.
+        UINT32 padding = 0;
+        for (int waited = 0; waited < 200 && SUCCEEDED(audioClient_->GetCurrentPadding(&padding)) && padding > 0;
+             waited += 5) {
+            Sleep(5);
+        }
+    }
+}
+
 void WasapiOutput::close() {
     if (audioClient_ != nullptr) {
         ensureComOnThisThread();
-        // Cola parcial de un periodo en modo exclusivo (menos de unos 10 ms):
-        // se rellena con silencio y se entrega, para no cortar el final.
-        if (exclusive_ && stagedBytes_ > 0 && renderClient_ != nullptr &&
-            WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) == WAIT_OBJECT_0) {
-            std::memset(staging_.data() + stagedBytes_, 0, staging_.size() - stagedBytes_);
-            BYTE* data = nullptr;
-            if (SUCCEEDED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
-                std::memcpy(data, staging_.data(), staging_.size());
-                renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
-                // Un periodo mas para que el motor termine de reproducirlo.
-                WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs);
-            }
-        }
+        drain();
         audioClient_->Stop();
     }
     releaseAll();

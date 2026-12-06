@@ -108,6 +108,7 @@ int main(int argc, char** argv) {
         std::chrono::milliseconds(static_cast<long long>(durationSeconds * 1000.0) + 200));
     pipeline.stop();
 
+    std::printf("buffers tarde (posibles cortes): %u\n", outputView->lateBuffers());
     std::printf("reproduccion terminada\n");
     return 0;
 }

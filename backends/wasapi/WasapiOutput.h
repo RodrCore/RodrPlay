@@ -3,7 +3,9 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -54,12 +56,18 @@ public:
     // a compartido en silencio si exclusivo falla; esto permite comprobarlo).
     bool isExclusive() const { return exclusive_; }
 
+    // Cuantas veces (modo exclusivo) el motor ya habia pedido el siguiente
+    // buffer antes de que write() lo tuviera listo: cada una es un posible
+    // corte audible. Metrica de latencia que pide CLAUDE.md (tiempo real).
+    std::uint32_t lateBuffers() const { return lateBuffers_.load(std::memory_order_relaxed); }
+
 private:
     IAudioClient* activateClient() const;
     bool openShared(const engine::AudioFormat& format);
     bool openExclusive(const engine::AudioFormat& format);
     std::size_t writeShared(std::span<const std::byte> frames);
     std::size_t writeExclusive(std::span<const std::byte> frames);
+    void drain();
     void releaseAll();
 
     IAudioClient* audioClient_ = nullptr;
@@ -69,6 +77,7 @@ private:
     engine::AudioFormat format_{};
     std::optional<std::wstring> selectedDevice_;
     bool exclusive_ = false;
+    std::atomic<std::uint32_t> lateBuffers_{0};
 
     // Solo modo exclusivo: el motor exige llenar el buffer completo en cada
     // evento, pero write() recibe tamanos arbitrarios; se acumula aqui
