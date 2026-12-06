@@ -21,7 +21,10 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 $archive = Join-Path $work "soxr.tar.xz"
 
 Write-Host "Descargando soxr-$version-Source.tar.xz..."
-Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/soxr/soxr-$version-Source.tar.xz" -OutFile $archive -UserAgent "Mozilla/5.0"
+# curl.exe (viene con Windows 10+) y no Invoke-WebRequest: SourceForge redirige por una cadena de
+# mirrors que Invoke-WebRequest de PowerShell 5.1 rechaza ("no"), verificado en la VM de la Etapa 3.
+curl.exe -fsSL -o $archive "https://downloads.sourceforge.net/project/soxr/soxr-$version-Source.tar.xz"
+if ($LASTEXITCODE -ne 0) { throw "no se pudo descargar libsoxr" }
 if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLower() -ne $sha256) {
     throw "El SHA-256 de libsoxr no coincide: descarga corrupta o fuente distinta a la revisada."
 }
@@ -33,7 +36,7 @@ $build = Join-Path $work "build"
 # CMAKE_POLICY_VERSION_MINIMUM: el CMakeLists de libsoxr es de 2018 y CMake 4 ya no lo acepta sin esto.
 cmake -S $src -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON `
     -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DWITH_OPENMP=OFF -DWITH_LSR_BINDINGS=OFF `
-    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_INSTALL_PREFIX=$dest"
+    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DCMAKE_INSTALL_PREFIX=$dest"
 if ($LASTEXITCODE -ne 0) { throw "cmake configure fallo" }
 cmake --build $build
 if ($LASTEXITCODE -ne 0) { throw "cmake build fallo" }
