@@ -43,6 +43,7 @@ public:
     bool open(const engine::AudioFormat& format, bool exclusiveMode) override;
     std::size_t write(std::span<const std::byte> frames) override;
     engine::AudioFormat format() const override;
+    void flush() override;
     void close() override;
 
     // Endpoint a usar en modo exclusivo (id de listWasapiPlaybackDevices).
@@ -67,6 +68,7 @@ private:
     bool openExclusive(const engine::AudioFormat& format);
     std::size_t writeShared(std::span<const std::byte> frames);
     std::size_t writeExclusive(std::span<const std::byte> frames);
+    bool startStream();
     void drain();
     void releaseAll();
 
@@ -77,6 +79,7 @@ private:
     engine::AudioFormat format_{};
     std::optional<std::wstring> selectedDevice_;
     bool exclusive_ = false;
+    bool started_ = false; // solo exclusivo: ver startStream()/drain()
     std::atomic<std::uint32_t> lateBuffers_{0};
 
     // Solo modo exclusivo: el motor exige llenar el buffer completo en cada

@@ -58,7 +58,8 @@ void ensureComOnThisThread() {
 // MMCSS "Pro Audio": el planificador de Windows trata al hilo de audio como
 // de baja latencia (sin esto, un hilo normal llegaba tarde a buffers de
 // ~10 ms en la VM de pruebas). Se pide en la primera write() del hilo y se
-// revierte solo al salir. shortcut: AvSetMmThreadCharacteristics corre en el
+// revierte al salir ese hilo (RealtimePipeline crea uno nuevo en cada
+// start(): reanudar o hacer seek lo repite). shortcut: AvSetMmThreadCharacteristics corre en el
 // primer write() del hilo de audio (puede asignar una vez); lo correcto es
 // pedirlo al arrancar el hilo, pero RealtimePipeline no da hook para eso.
 // Si falla (handle 0), el audio sigue con prioridad normal.
@@ -284,9 +285,11 @@ bool WasapiOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
     close();
     format_ = fmt;
     exclusive_ = exclusiveMode;
+    lateBuffers_.store(0, std::memory_order_relaxed);
     const bool ok = exclusiveMode ? openExclusive(fmt) : openShared(fmt);
     if (!ok) {
         releaseAll();
+        exclusive_ = false;
     }
     return ok;
 }
@@ -407,13 +410,22 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
     staging_.assign(static_cast<std::size_t>(bufferFrameCount_) * bytesPerFrame, std::byte{0});
     stagedBytes_ = 0;
 
-    // El motor pide que el buffer este lleno antes de Start(): silencio.
+    // Start() se difiere a la primera write() (startStream): el stream
+    // exclusivo solo corre mientras hay audio que dar (ver flush()).
+    return true;
+}
+
+// Exclusivo: el motor pide el buffer lleno antes de Start(); se llena con
+// silencio. Corre en la primera write() tras open() o flush(), sin reservar
+// memoria (solo dos llamadas COM).
+bool WasapiOutput::startStream() {
     BYTE* data = nullptr;
     if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data)) ||
         FAILED(renderClient_->ReleaseBuffer(bufferFrameCount_, AUDCLNT_BUFFERFLAGS_SILENT))) {
         return false;
     }
-    return SUCCEEDED(audioClient_->Start());
+    started_ = SUCCEEDED(audioClient_->Start());
+    return started_;
 }
 
 std::size_t WasapiOutput::write(std::span<const std::byte> frames) {
@@ -464,6 +476,9 @@ std::size_t WasapiOutput::writeShared(std::span<const std::byte> frames) {
 }
 
 std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
+    if (!started_ && !startStream()) {
+        return 0;
+    }
     std::size_t consumed = 0;
     while (consumed < frames.size()) {
         const std::size_t n = std::min(frames.size() - consumed, staging_.size() - stagedBytes_);
@@ -514,43 +529,58 @@ void WasapiOutput::releaseAll() {
         event_ = nullptr;
     }
     staging_.clear();
+    started_ = false;
     stagedBytes_ = 0;
 }
 
-// Corre en el hilo de control (open/close), nunca en el de audio: puede
-// bloquear hasta ~3 periodos para no cortar el final de la cancion.
+// Corre en el hilo de control (open/close/flush), nunca en el de audio:
+// bloquea hasta ~3 periodos.
 void WasapiOutput::drain() {
     if (renderClient_ == nullptr) {
         return;
     }
     if (exclusive_) {
-        // El buffer exclusivo se repite si el driver se queda sin datos: se
-        // entrega la cola parcial (o silencio si no hay) y se espera a que
-        // el motor la consuma (dos eventos: empieza y termina de sonar).
-        if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
+        // El driver exclusivo cicla sus buffers mientras el stream corre: si
+        // nadie los alimenta (pausa, seek, fin de pista) repite el ultimo
+        // audio (zumbido; verificado en la VM). Se entrega la cola parcial
+        // rellena con silencio, se espera a que suene y se detiene y vacia el
+        // stream; la siguiente write() lo vuelve a arrancar. staging_ queda
+        // vacio (sin datos viejos que se mezclen tras un seek).
+        if (!started_) {
             return;
         }
-        std::memset(staging_.data() + stagedBytes_, 0, staging_.size() - stagedBytes_);
-        BYTE* data = nullptr;
-        if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
-            return;
-        }
-        std::memcpy(data, staging_.data(), staging_.size());
-        renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
-        stagedBytes_ = 0;
-        for (int i = 0; i < 2; ++i) {
-            if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
-                return;
+        if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) == WAIT_OBJECT_0) {
+            std::memset(staging_.data() + stagedBytes_, 0, staging_.size() - stagedBytes_);
+            BYTE* data = nullptr;
+            if (SUCCEEDED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
+                std::memcpy(data, staging_.data(), staging_.size());
+                renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
+                // Dos eventos: el buffer de cola empieza y termina de sonar.
+                for (int i = 0; i < 2; ++i) {
+                    WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs);
+                }
             }
         }
+        audioClient_->Stop();
+        audioClient_->Reset();
+        started_ = false;
+        stagedBytes_ = 0;
     } else {
         // Compartido: esperar a que el motor vacie el buffer (maximo su
         // duracion total); Stop() inmediato cortaba hasta 200 ms del final.
+        // El motor de Windows rellena con silencio, no repite.
         UINT32 padding = 0;
         for (int waited = 0; waited < 200 && SUCCEEDED(audioClient_->GetCurrentPadding(&padding)) && padding > 0;
              waited += 5) {
             Sleep(5);
         }
+    }
+}
+
+void WasapiOutput::flush() {
+    if (audioClient_ != nullptr) {
+        ensureComOnThisThread();
+        drain();
     }
 }
 

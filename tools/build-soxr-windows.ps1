@@ -30,6 +30,7 @@ if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLower() -ne $sha256) {
 }
 
 tar -xf $archive -C $work
+if ($LASTEXITCODE -ne 0) { throw "no se pudo extraer libsoxr" }
 $src = Join-Path $work "soxr-$version-Source"
 $build = Join-Path $work "build"
 

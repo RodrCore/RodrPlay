@@ -35,6 +35,9 @@ private:
     std::unique_ptr<RingBuffer> ring_;
     std::vector<std::byte> decodeChunk_;
     std::vector<std::byte> audioChunk_;
+    // Resto de decodeChunk_ aun sin escribir al ring (ver decodeLoop).
+    std::size_t pendingOffset_ = 0;
+    std::size_t pendingBytes_ = 0;
     std::size_t bytesPerFrame_ = 0;
 
     std::unique_ptr<Resampler> resampler_;

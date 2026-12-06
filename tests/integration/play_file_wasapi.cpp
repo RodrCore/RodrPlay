@@ -2,7 +2,7 @@
 // en Windows via el Pipeline real y WasapiOutput. Elige WavDecoder o
 // FFmpegDecoder segun la extension.
 // Uso: play_file_wasapi --list
-//      play_file_wasapi <archivo> [--device N]   (N de --list: modo exclusivo)
+//      play_file_wasapi <archivo> [--device N] [--pause]   (N de --list: modo exclusivo)
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -66,7 +66,11 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(totalFrames));
 
     int deviceIndex = -1;
+    bool pauseTest = false;
     for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--pause") {
+            pauseTest = true;
+        }
         if (std::string(argv[i]) == "--device" && i + 1 < argc) {
             deviceIndex = std::stoi(argv[++i]);
         }
@@ -103,9 +107,31 @@ int main(int argc, char** argv) {
     std::printf("salida real: %u Hz, %s\n", outputView->format().sampleRate,
                 outputView->isExclusive() ? "exclusivo" : "compartido");
 
+    // Espera a que el pipeline haya entregado todo (framesPlayed cuenta lo
+    // escrito al dispositivo); stop()/close() se encargan de que suene la cola.
+    const auto waitUntilDelivered = [&] {
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(durationSeconds * 1000.0) + 2000);
+        while (pipeline.framesPlayed() < totalFrames && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    };
+
     pipeline.start();
-    std::this_thread::sleep_for(
-        std::chrono::milliseconds(static_cast<long long>(durationSeconds * 1000.0) + 200));
+    if (pauseTest) {
+        // A mitad: pausa de 3 s, debe haber silencio (no el ultimo buffer repetido).
+        while (pipeline.framesPlayed() < totalFrames / 2) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        pipeline.stop();
+        std::printf("stop() tardo %lld ms\n", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                    std::chrono::steady_clock::now() - t0).count()));
+        std::printf("pausa de 3 s...\n");
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        pipeline.start();
+    }
+    waitUntilDelivered();
     pipeline.stop();
 
     std::printf("buffers tarde (posibles cortes): %u\n", outputView->lateBuffers());

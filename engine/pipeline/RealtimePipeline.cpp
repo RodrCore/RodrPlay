@@ -72,6 +72,7 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     }
 
     ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes);
+    pendingBytes_ = 0;
     framesPlayed_.store(0, std::memory_order_relaxed);
 }
 
@@ -88,8 +89,12 @@ void RealtimePipeline::stop() {
     if (decodeThread_.joinable()) {
         decodeThread_.join();
     }
-    if (audioThread_.joinable()) {
+    const bool wasPlaying = audioThread_.joinable();
+    if (wasPlaying) {
         audioThread_.join();
+    }
+    if (wasPlaying && output_) {
+        output_->flush(); // ya sin hilo de audio: seguro bloquear aqui
     }
     running_.store(false, std::memory_order_relaxed);
 }
@@ -105,6 +110,7 @@ bool RealtimePipeline::seek(std::uint64_t framePosition) {
     }
     const bool ok = decoder_->seek(framePosition);
     ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes); // descarta datos en vuelo de antes del seek
+    pendingBytes_ = 0;
     framesPlayed_.store(ok ? framePosition : framesPlayed_.load(std::memory_order_relaxed),
                          std::memory_order_relaxed);
     if (wasRunning && ok) {
@@ -119,17 +125,25 @@ std::uint64_t RealtimePipeline::framesPlayed() const {
 
 void RealtimePipeline::decodeLoop() {
     // Hilo de control: I/O de disco y espera estan permitidos aqui.
+    // pendingBytes_ conserva lo decodificado que no cupo en el ring cuando
+    // llego un stop(): al reanudar se escribe primero, sin perder audio.
     while (!stopRequested_.load(std::memory_order_relaxed)) {
-        const std::size_t bytesDecoded = decoder_->decode(std::span<std::byte>(decodeChunk_));
-        if (bytesDecoded == 0) {
-            endOfStream_.store(true, std::memory_order_release);
-            return;
+        if (pendingBytes_ == 0) {
+            const std::size_t bytesDecoded = decoder_->decode(std::span<std::byte>(decodeChunk_));
+            if (bytesDecoded == 0) {
+                endOfStream_.store(true, std::memory_order_release);
+                return;
+            }
+            pendingOffset_ = 0;
+            pendingBytes_ = bytesDecoded;
         }
 
-        std::size_t written = 0;
-        while (written < bytesDecoded && !stopRequested_.load(std::memory_order_relaxed)) {
-            written += ring_->write(std::span<const std::byte>(decodeChunk_).subspan(written, bytesDecoded - written));
-            if (written < bytesDecoded) {
+        while (pendingBytes_ > 0 && !stopRequested_.load(std::memory_order_relaxed)) {
+            const std::size_t n = ring_->write(
+                std::span<const std::byte>(decodeChunk_).subspan(pendingOffset_, pendingBytes_));
+            pendingOffset_ += n;
+            pendingBytes_ -= n;
+            if (pendingBytes_ > 0) {
                 // shortcut: espera por sondeo, no por futex (std::atomic::wait).
                 // Si el uso de CPU del hilo de decodificacion se mide y es un
                 // problema, pasar a wait/notify sobre writePos_.
@@ -144,6 +158,11 @@ void RealtimePipeline::audioLoop() {
     // aqui. El unico IO es AudioOutput::write(), que cada backend garantiza
     // seguro para tiempo real.
     for (;;) {
+        // Entre chunks (nunca a mitad de uno): pausar/seek no esperan a que
+        // el ring se vacie. Lo que quede en el ring suena al reanudar.
+        if (stopRequested_.load(std::memory_order_relaxed)) {
+            break;
+        }
         const std::size_t bytesRead = ring_->read(std::span<std::byte>(audioChunk_));
         if (bytesRead == 0) {
             if (endOfStream_.load(std::memory_order_acquire) && ring_->availableToRead() == 0) {

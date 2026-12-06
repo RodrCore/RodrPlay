@@ -49,6 +49,13 @@ public:
     // Writes interleaved frames. Real-time: see class comment.
     virtual std::size_t write(std::span<const std::byte> frames) = 0;
 
+    // Control thread, llamado por RealtimePipeline::stop() despues de unir
+    // los hilos (pausa, seek, fin): el caller deja de llamar write().
+    // Backends cuyo dispositivo repite su ultimo buffer si nadie lo alimenta
+    // (WASAPI exclusivo) entregan la cola pendiente y quedan en silencio;
+    // puede bloquear unos cientos de ms. Por defecto no hace nada.
+    virtual void flush() {}
+
     // Valid after a successful open().
     virtual AudioFormat format() const = 0;
 
