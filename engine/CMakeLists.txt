@@ -50,9 +50,16 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
         "${FFMPEG_WINDOWS_ROOT}/lib/libavcodec.dll.a"
         "${FFMPEG_WINDOWS_ROOT}/lib/libswresample.dll.a"
         "${FFMPEG_WINDOWS_ROOT}/lib/libavutil.dll.a")
-    # Todavia no hay build de libsoxr para Windows (ver rama host abajo):
-    # stub que mantiene el link, sin resampling real.
-    target_sources(rodrplay_engine PRIVATE resample/ResamplerStub.cpp)
+    # libsoxr para Windows: tampoco hay paquete de sistema, se compila con
+    # tools/build-soxr-windows.ps1 (docs/licenses/libsoxr.md).
+    set(SOXR_WINDOWS_ROOT "${CMAKE_SOURCE_DIR}/build-soxr-windows/install" CACHE PATH
+        "Carpeta con include/ y lib/ de libsoxr para Windows")
+    if(NOT EXISTS "${SOXR_WINDOWS_ROOT}/include/soxr.h")
+        message(FATAL_ERROR "Falta libsoxr para Windows en ${SOXR_WINDOWS_ROOT}. Correr tools/build-soxr-windows.ps1 primero.")
+    endif()
+    target_include_directories(rodrplay_engine PUBLIC "${SOXR_WINDOWS_ROOT}/include")
+    target_link_libraries(rodrplay_engine PUBLIC "${SOXR_WINDOWS_ROOT}/lib/libsoxr.dll.a")
+    target_sources(rodrplay_engine PRIVATE resample/Resampler.cpp)
 else()
     # Host: paquetes del sistema (libavcodec-dev et al, ya instalados).
     find_package(PkgConfig REQUIRED)
@@ -61,8 +68,7 @@ else()
 
     # libsoxr para resampling de alta calidad (Etapa 3): paquete del sistema
     # (libsoxr-dev), igual que FFmpeg arriba. Todavia no hay build de libsoxr
-    # para Android/Windows (pieza separada); por eso Resampler.cpp solo se
-    # compila para el host.
+    # para Android (pieza separada, usa ResamplerStub.cpp).
     pkg_check_modules(SOXR REQUIRED IMPORTED_TARGET soxr)
     target_sources(rodrplay_engine PRIVATE resample/Resampler.cpp)
     target_link_libraries(rodrplay_engine PUBLIC PkgConfig::SOXR)
