@@ -9,13 +9,15 @@
 // una segunda inclusion con INITGUID no tenga efecto.
 #define INITGUID
 #include "backends/wasapi/WasapiOutput.h"
+// Tambien dentro de INITGUID: PKEY_Device_FriendlyName debe quedar definida
+// aqui, no solo declarada extern (mismo motivo que arriba).
+#include <functiondiscoverykeys_devpkey.h>
 #undef INITGUID
 
-#include <chrono>
 #include <cstring>
-#include <thread>
 
 #include "engine/format/AudioFormat.h"
+#include "engine/output/RateCandidates.h"
 
 namespace rodrplay::backends {
 
@@ -101,6 +103,78 @@ bool toWaveFormat(const AudioFormat& fmt, WAVEFORMATEXTENSIBLE& wfx) {
 
 } // namespace
 
+
+namespace {
+
+constexpr REFERENCE_TIME kSharedBufferDuration = 200 * 10'000; // 200 ms, unidades de 100ns
+constexpr DWORD kEventTimeoutMs = 1000;
+
+std::string wideToUtf8(const wchar_t* w) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) {
+        return {};
+    }
+    std::string out(static_cast<std::size_t>(n - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+IMMDeviceEnumerator* createEnumerator() {
+    IMMDeviceEnumerator* enumerator = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
+                                IID_IMMDeviceEnumerator, reinterpret_cast<void**>(&enumerator)))) {
+        return nullptr;
+    }
+    return enumerator;
+}
+
+} // namespace
+
+std::vector<WasapiDeviceInfo> listWasapiPlaybackDevices() {
+    ensureComOnThisThread();
+    std::vector<WasapiDeviceInfo> result;
+
+    IMMDeviceEnumerator* enumerator = createEnumerator();
+    if (enumerator == nullptr) {
+        return result;
+    }
+    IMMDeviceCollection* collection = nullptr;
+    if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection))) {
+        UINT count = 0;
+        collection->GetCount(&count);
+        for (UINT i = 0; i < count; ++i) {
+            IMMDevice* device = nullptr;
+            if (FAILED(collection->Item(i, &device))) {
+                continue;
+            }
+            WasapiDeviceInfo info;
+            LPWSTR id = nullptr;
+            if (SUCCEEDED(device->GetId(&id))) {
+                info.id = id;
+                CoTaskMemFree(id);
+            }
+            IPropertyStore* props = nullptr;
+            if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) {
+                PROPVARIANT name;
+                PropVariantInit(&name);
+                if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &name)) &&
+                    name.vt == VT_LPWSTR) {
+                    info.name = wideToUtf8(name.pwszVal);
+                }
+                PropVariantClear(&name);
+                props->Release();
+            }
+            device->Release();
+            if (!info.id.empty()) {
+                result.push_back(std::move(info));
+            }
+        }
+        collection->Release();
+    }
+    enumerator->Release();
+    return result;
+}
+
 WasapiOutput::~WasapiOutput() {
     close();
 }
@@ -111,38 +185,90 @@ AudioOutputCapabilities WasapiOutput::queryCapabilities() const {
         AudioFormat{0, 0, SampleFormat::PCM_S16},
         AudioFormat{0, 0, SampleFormat::PCM_F32},
     };
-    caps.supportsExclusiveMode = false; // Etapa 3
-    caps.supportsDoP = false;           // Etapa 4
-    caps.supportsNativeDSD = false;     // Etapa 4
+    caps.supportsExclusiveMode = true;
+    caps.supportsDoP = false;       // Etapa 4
+    caps.supportsNativeDSD = false; // Etapa 4
     return caps;
 }
 
-bool WasapiOutput::open(const AudioFormat& fmt, bool /*exclusiveMode*/) {
+void WasapiOutput::selectDevice(std::wstring endpointId) {
+    selectedDevice_ = std::move(endpointId);
+}
+
+// Devuelve un IAudioClient nuevo (el caller lo libera): el dispositivo
+// seleccionado, o la salida por defecto si no hay seleccion (solo modo
+// compartido llega aqui sin seleccion).
+IAudioClient* WasapiOutput::activateClient() const {
+    IMMDeviceEnumerator* enumerator = createEnumerator();
+    if (enumerator == nullptr) {
+        return nullptr;
+    }
+    IMMDevice* device = nullptr;
+    const HRESULT deviceResult =
+        selectedDevice_ ? enumerator->GetDevice(selectedDevice_->c_str(), &device)
+                        : enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    enumerator->Release();
+    if (FAILED(deviceResult)) {
+        return nullptr;
+    }
+    IAudioClient* client = nullptr;
+    const HRESULT activateResult = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                                    reinterpret_cast<void**>(&client));
+    device->Release();
+    return FAILED(activateResult) ? nullptr : client;
+}
+
+std::optional<unsigned> WasapiOutput::negotiateExclusiveRate(const AudioFormat& fmt) const {
+    if (!selectedDevice_) {
+        return std::nullopt;
+    }
     ensureComOnThisThread();
 
     WAVEFORMATEXTENSIBLE wfx;
     if (!toWaveFormat(fmt, wfx)) {
-        return false;
+        return std::nullopt;
+    }
+    IAudioClient* client = activateClient();
+    if (client == nullptr) {
+        return std::nullopt;
     }
 
-    IMMDeviceEnumerator* enumerator = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
-                                IID_IMMDeviceEnumerator, reinterpret_cast<void**>(&enumerator)))) {
+    const auto isSupported = [&](unsigned rate) {
+        WAVEFORMATEXTENSIBLE probe = wfx;
+        probe.Format.nSamplesPerSec = rate;
+        probe.Format.nAvgBytesPerSec = rate * probe.Format.nBlockAlign;
+        // En modo exclusivo ppClosestMatch debe ser nullptr: solo S_OK/error.
+        return client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,
+                                         reinterpret_cast<WAVEFORMATEX*>(&probe), nullptr) == S_OK;
+    };
+
+    std::optional<unsigned> picked;
+    if (!isSupported(fmt.sampleRate)) {
+        picked = engine::pickNativeRate(fmt.sampleRate, isSupported);
+    }
+    client->Release();
+    return picked; // nullopt: ya nativo, o ninguna tasa candidata sirve
+}
+
+bool WasapiOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
+    ensureComOnThisThread();
+    close();
+    format_ = fmt;
+    exclusive_ = exclusiveMode;
+    const bool ok = exclusiveMode ? openExclusive(fmt) : openShared(fmt);
+    if (!ok) {
+        releaseAll();
+    }
+    return ok;
+}
+
+bool WasapiOutput::openShared(const AudioFormat& fmt) {
+    WAVEFORMATEXTENSIBLE wfx;
+    if (!toWaveFormat(fmt, wfx)) {
         return false;
     }
-
-    IMMDevice* device = nullptr;
-    const HRESULT deviceResult = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-    enumerator->Release();
-    if (FAILED(deviceResult)) {
-        return false;
-    }
-
-    const HRESULT activateResult = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
-                                                    reinterpret_cast<void**>(&audioClient_));
-    device->Release();
-    if (FAILED(activateResult)) {
-        audioClient_ = nullptr;
+    audioClient_ = activateClient();
+    if (audioClient_ == nullptr) {
         return false;
     }
 
@@ -152,65 +278,113 @@ bool WasapiOutput::open(const AudioFormat& fmt, bool /*exclusiveMode*/) {
     // AUTOCONVERTPCM le pide al propio motor que inserte su conversor interno
     // en vez de que este codigo reinterprete los bytes del decoder en el
     // formato equivocado (sonaba a silencio/ruido: se detecto reproduciendo
-    // de verdad en una maquina Windows, no solo compilando). Igual de MVP que
-    // AlsaOutput/AAudioOutput: ninguno resamplea, el sistema lo hace.
-    constexpr DWORD kStreamFlags =
-        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    // Buffer de 200 ms: mismo margen que AlsaOutput, para tolerar un hilo de
-    // escritura bloqueante normal sin modo de baja latencia (Etapa 3).
-    constexpr REFERENCE_TIME kBufferDuration = 200 * 10'000; // unidades de 100ns
-    const HRESULT initResult =
-        audioClient_->Initialize(AUDCLNT_SHAREMODE_SHARED, kStreamFlags, kBufferDuration, 0,
-                                 reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr);
-
-    format_ = fmt;
-
-    if (FAILED(initResult)) {
-        audioClient_->Release();
-        audioClient_ = nullptr;
+    // de verdad en una maquina Windows, no solo compilando). Ningun backend
+    // resamplea en modo compartido, el sistema lo hace.
+    // EVENTCALLBACK: write() espera el evento del motor en vez de dormir 1 ms.
+    constexpr DWORD kStreamFlags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                                   AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY |
+                                   AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+    if (FAILED(audioClient_->Initialize(AUDCLNT_SHAREMODE_SHARED, kStreamFlags, kSharedBufferDuration, 0,
+                                        reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr))) {
         return false;
     }
-
-    if (FAILED(audioClient_->GetBufferSize(&bufferFrameCount_))) {
-        audioClient_->Release();
-        audioClient_ = nullptr;
-        return false;
-    }
-
-    if (FAILED(audioClient_->GetService(__uuidof(IAudioRenderClient),
+    event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (event_ == nullptr || FAILED(audioClient_->SetEventHandle(event_)) ||
+        FAILED(audioClient_->GetBufferSize(&bufferFrameCount_)) ||
+        FAILED(audioClient_->GetService(__uuidof(IAudioRenderClient),
                                         reinterpret_cast<void**>(&renderClient_)))) {
-        audioClient_->Release();
-        audioClient_ = nullptr;
+        return false;
+    }
+    return SUCCEEDED(audioClient_->Start());
+}
+
+bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
+    // Sin dispositivo elegido no hay salida exclusiva "por defecto": ver
+    // selectDevice().
+    if (!selectedDevice_) {
+        return false;
+    }
+    WAVEFORMATEXTENSIBLE wfx;
+    if (!toWaveFormat(fmt, wfx)) {
+        return false;
+    }
+    audioClient_ = activateClient();
+    if (audioClient_ == nullptr) {
+        return false;
+    }
+    // Formato exacto o nada: sin AUTOCONVERTPCM, ni conversion ni mezcla de
+    // Windows (eso es lo que hace bit-perfect al modo exclusivo).
+    if (audioClient_->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,
+                                        reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr) != S_OK) {
         return false;
     }
 
-    if (FAILED(audioClient_->Start())) {
-        renderClient_->Release();
-        renderClient_ = nullptr;
-        audioClient_->Release();
-        audioClient_ = nullptr;
+    REFERENCE_TIME period = 0;
+    REFERENCE_TIME minPeriod = 0;
+    if (FAILED(audioClient_->GetDevicePeriod(&period, &minPeriod))) {
         return false;
     }
-    return true;
+    // Exclusivo con evento exige periodicidad == duracion.
+    HRESULT hr = audioClient_->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                          period, period, reinterpret_cast<WAVEFORMATEX*>(&wfx),
+                                          nullptr);
+    if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
+        // El driver exige un buffer alineado: el cliente ya no sirve tras el
+        // fallo, hay que pedir el tamano alineado, recrearlo y reintentar.
+        UINT32 alignedFrames = 0;
+        audioClient_->GetBufferSize(&alignedFrames);
+        audioClient_->Release();
+        audioClient_ = activateClient();
+        if (audioClient_ == nullptr || alignedFrames == 0) {
+            return false;
+        }
+        period = static_cast<REFERENCE_TIME>(10'000'000.0 * alignedFrames / fmt.sampleRate + 0.5);
+        hr = audioClient_->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                      period, period, reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr);
+    }
+    if (FAILED(hr)) {
+        return false;
+    }
+
+    event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (event_ == nullptr || FAILED(audioClient_->SetEventHandle(event_)) ||
+        FAILED(audioClient_->GetBufferSize(&bufferFrameCount_)) ||
+        FAILED(audioClient_->GetService(__uuidof(IAudioRenderClient),
+                                        reinterpret_cast<void**>(&renderClient_)))) {
+        return false;
+    }
+
+    const std::size_t bytesPerFrame = engine::sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
+    staging_.assign(static_cast<std::size_t>(bufferFrameCount_) * bytesPerFrame, std::byte{0});
+    stagedBytes_ = 0;
+
+    // El motor pide que el buffer este lleno antes de Start(): silencio.
+    BYTE* data = nullptr;
+    if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data)) ||
+        FAILED(renderClient_->ReleaseBuffer(bufferFrameCount_, AUDCLNT_BUFFERFLAGS_SILENT))) {
+        return false;
+    }
+    return SUCCEEDED(audioClient_->Start());
 }
 
 std::size_t WasapiOutput::write(std::span<const std::byte> frames) {
     if (audioClient_ == nullptr || renderClient_ == nullptr) {
         return 0;
     }
+    ensureComOnThisThread();
+    return exclusive_ ? writeExclusive(frames) : writeShared(frames);
+}
+
+std::size_t WasapiOutput::writeShared(std::span<const std::byte> frames) {
     const std::size_t bytesPerFrame =
         engine::sampleFormatBytes(format_.sampleFormat) * format_.channels;
     if (bytesPerFrame == 0) {
         return 0;
     }
-    ensureComOnThisThread();
 
-    // WASAPI en modo "push" (sin evento de callback, Etapa 3) no bloquea
-    // como AAudio/ALSA: hay que consultar cuanto espacio libre tiene el
-    // buffer del motor y esperar si esta lleno. 100 ms de margen, igual que
-    // el timeout de AAudioOutput.
+    // Modo "push": se consulta cuanto espacio libre tiene el buffer del
+    // motor y, si esta lleno, se espera el evento del motor (no un sleep).
     UINT32 padding = 0;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
     while (true) {
         if (FAILED(audioClient_->GetCurrentPadding(&padding))) {
             return 0;
@@ -218,10 +392,9 @@ std::size_t WasapiOutput::write(std::span<const std::byte> frames) {
         if (bufferFrameCount_ > padding) {
             break;
         }
-        if (std::chrono::steady_clock::now() >= deadline) {
+        if (WaitForSingleObject(static_cast<HANDLE>(event_), 100) != WAIT_OBJECT_0) {
             return 0;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     const UINT32 framesAvailable = bufferFrameCount_ - padding;
@@ -240,14 +413,41 @@ std::size_t WasapiOutput::write(std::span<const std::byte> frames) {
     return static_cast<std::size_t>(framesToWrite) * bytesPerFrame;
 }
 
+std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
+    std::size_t consumed = 0;
+    while (consumed < frames.size()) {
+        const std::size_t n = std::min(frames.size() - consumed, staging_.size() - stagedBytes_);
+        std::memcpy(staging_.data() + stagedBytes_, frames.data() + consumed, n);
+        stagedBytes_ += n;
+        consumed += n;
+        if (stagedBytes_ < staging_.size()) {
+            break;
+        }
+
+        // Buffer completo: esperar el evento del motor y entregarlo entero.
+        // Si falla, este tramo sigue en staging_ pero no se cuenta como
+        // consumido, asi que el caller lo reintenta.
+        if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
+            stagedBytes_ -= n;
+            return consumed - n;
+        }
+        BYTE* data = nullptr;
+        if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
+            stagedBytes_ -= n;
+            return consumed - n;
+        }
+        std::memcpy(data, staging_.data(), staging_.size());
+        renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
+        stagedBytes_ = 0;
+    }
+    return consumed;
+}
+
 AudioFormat WasapiOutput::format() const {
     return format_;
 }
 
-void WasapiOutput::close() {
-    if (audioClient_ != nullptr) {
-        audioClient_->Stop();
-    }
+void WasapiOutput::releaseAll() {
     if (renderClient_ != nullptr) {
         renderClient_->Release();
         renderClient_ = nullptr;
@@ -256,6 +456,33 @@ void WasapiOutput::close() {
         audioClient_->Release();
         audioClient_ = nullptr;
     }
+    if (event_ != nullptr) {
+        CloseHandle(static_cast<HANDLE>(event_));
+        event_ = nullptr;
+    }
+    staging_.clear();
+    stagedBytes_ = 0;
+}
+
+void WasapiOutput::close() {
+    if (audioClient_ != nullptr) {
+        ensureComOnThisThread();
+        // Cola parcial de un periodo en modo exclusivo (menos de unos 10 ms):
+        // se rellena con silencio y se entrega, para no cortar el final.
+        if (exclusive_ && stagedBytes_ > 0 && renderClient_ != nullptr &&
+            WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) == WAIT_OBJECT_0) {
+            std::memset(staging_.data() + stagedBytes_, 0, staging_.size() - stagedBytes_);
+            BYTE* data = nullptr;
+            if (SUCCEEDED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
+                std::memcpy(data, staging_.data(), staging_.size());
+                renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
+                // Un periodo mas para que el motor termine de reproducirlo.
+                WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs);
+            }
+        }
+        audioClient_->Stop();
+    }
+    releaseAll();
 }
 
 } // namespace rodrplay::backends

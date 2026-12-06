@@ -1,6 +1,8 @@
 // Arnes manual de integracion para Etapa 2b: reproduce un archivo de verdad
 // en Windows via el Pipeline real y WasapiOutput. Elige WavDecoder o
-// FFmpegDecoder segun la extension. Uso: play_file_wasapi <archivo>.
+// FFmpegDecoder segun la extension.
+// Uso: play_file_wasapi --list
+//      play_file_wasapi <archivo> [--device N]   (N de --list: modo exclusivo)
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -34,8 +36,16 @@ std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "--list") {
+        const auto devices = backends::listWasapiPlaybackDevices();
+        for (std::size_t i = 0; i < devices.size(); ++i) {
+            std::printf("%zu  %s\n", i, devices[i].name.c_str());
+        }
+        return 0;
+    }
+
     if (argc < 2) {
-        std::fprintf(stderr, "uso: %s <archivo>\n", argv[0]);
+        std::fprintf(stderr, "uso: %s <archivo> [--device N]\n", argv[0]);
         return 1;
     }
 
@@ -55,9 +65,43 @@ int main(int argc, char** argv) {
     std::printf("duracion: %.2f s (%llu frames)\n", durationSeconds,
                 static_cast<unsigned long long>(totalFrames));
 
+    int deviceIndex = -1;
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--device" && i + 1 < argc) {
+            deviceIndex = std::stoi(argv[++i]);
+        }
+    }
+
     auto output = std::make_unique<backends::WasapiOutput>();
+    if (deviceIndex >= 0) {
+        const auto devices = backends::listWasapiPlaybackDevices();
+        if (static_cast<std::size_t>(deviceIndex) >= devices.size()) {
+            std::fprintf(stderr, "dispositivo %d no existe (ver --list)\n", deviceIndex);
+            return 1;
+        }
+        output->selectDevice(devices[deviceIndex].id);
+
+        backends::WasapiOutput probe;
+        probe.selectDevice(devices[deviceIndex].id);
+        engine::AudioFormat probeFmt = fmt;
+        if (const auto negotiatedRate = probe.negotiateExclusiveRate(fmt)) {
+            std::printf("tasa nativa de %d: %u Hz (origen %u Hz, se resamplea con libsoxr)\n",
+                        deviceIndex, *negotiatedRate, fmt.sampleRate);
+            probeFmt.sampleRate = *negotiatedRate;
+        } else {
+            std::printf("tasa nativa de %d: igual que el origen (%u Hz) o no se pudo negociar\n",
+                        deviceIndex, fmt.sampleRate);
+        }
+        const bool exclusiveOk = probe.open(probeFmt, /*exclusiveMode=*/true);
+        probe.close();
+        std::printf("modo exclusivo (%d): %s\n", deviceIndex, exclusiveOk ? "si" : "no, cae a compartido");
+    }
+
+    const backends::WasapiOutput* outputView = output.get();
     engine::RealtimePipeline pipeline;
     pipeline.configure(std::move(decoder), std::move(output));
+    std::printf("salida real: %u Hz, %s\n", outputView->format().sampleRate,
+                outputView->isExclusive() ? "exclusivo" : "compartido");
 
     pipeline.start();
     std::this_thread::sleep_for(
