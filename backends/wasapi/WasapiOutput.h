@@ -58,6 +58,10 @@ public:
     // a compartido en silencio si exclusivo falla; esto permite comprobarlo).
     bool isExclusive() const { return exclusive_; }
 
+    // Verdadero si, en exclusivo, una fuente mono se entrega duplicada a los
+    // dos canales porque el dispositivo no acepta mono.
+    bool isMonoUpmixed() const { return upmixMono_; }
+
     // AUDCLNT_E_DEVICE_INVALIDATED visto en write(): el DAC se desconecto.
     // Se lee desde el mismo hilo que escribe (el de audio), sin atomics.
     bool deviceLost() const override { return invalidated_; }
@@ -85,6 +89,11 @@ private:
     engine::AudioFormat format_{};
     std::optional<std::wstring> selectedDevice_;
     bool exclusive_ = false;
+    // Exclusivo con fuente mono en dispositivo solo estereo: write() duplica
+    // cada muestra (ChannelUpmix.h). deviceChannels_ = canales del dispositivo
+    // (== format_.channels salvo con upmix); staging_ esta en ese formato.
+    bool upmixMono_ = false;
+    std::uint16_t deviceChannels_ = 0;
     bool invalidated_ = false; // AUDCLNT_E_DEVICE_INVALIDATED visto (DAC desconectado)
     bool fadeInPending_ = false; // tras una pausa: el primer buffer sube desde 0
     bool started_ = false; // solo exclusivo: ver writeExclusive()/drain()

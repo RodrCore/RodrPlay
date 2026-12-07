@@ -114,8 +114,9 @@ int main(int argc, char** argv) {
     const backends::WasapiOutput* outputView = output.get();
     engine::RealtimePipeline pipeline;
     pipeline.configure(std::move(decoder), std::move(output));
-    std::printf("salida real: %u Hz, %s\n", outputView->format().sampleRate,
-                outputView->isExclusive() ? "exclusivo" : "compartido");
+    std::printf("salida real: %u Hz, %s%s\n", outputView->format().sampleRate,
+                outputView->isExclusive() ? "exclusivo" : "compartido",
+                outputView->isMonoUpmixed() ? " (mono duplicado a los 2 canales)" : "");
 
     // Espera a que el pipeline haya entregado todo (framesPlayed cuenta lo
     // escrito al dispositivo); stop()/close() se encargan de que suene la cola.

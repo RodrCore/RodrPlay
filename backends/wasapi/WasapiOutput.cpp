@@ -21,6 +21,7 @@
 #include <cstring>
 
 #include "engine/format/AudioFormat.h"
+#include "engine/output/ChannelUpmix.h"
 #include "engine/output/RateCandidates.h"
 
 namespace rodrplay::backends {
@@ -127,6 +128,38 @@ bool toWaveFormat(const AudioFormat& fmt, WAVEFORMATEXTENSIBLE& wfx) {
                                             : 0;
     wfx.SubFormat = subFormat;
     return true;
+}
+
+// Formato con el que se abre el dispositivo en exclusivo para la fuente
+// `fmt`: el propio formato si el dispositivo lo acepta exacto; si es mono y
+// el dispositivo solo acepta estereo (lo comun en DAC y tarjetas), el mismo
+// formato en estereo con cada muestra duplicada a los dos canales
+// (ChannelUpmix.h): mismas muestras en cada canal, sin ganancia ni mezcla.
+struct ExclusiveLayout {
+    WAVEFORMATEXTENSIBLE wfx;
+    bool upmixMono = false;
+};
+
+std::optional<ExclusiveLayout> pickExclusiveLayout(IAudioClient* client, const AudioFormat& fmt) {
+    // En modo exclusivo ppClosestMatch debe ser nullptr: solo S_OK/error.
+    const auto accepts = [&](const AudioFormat& candidate, WAVEFORMATEXTENSIBLE& wfx) {
+        return toWaveFormat(candidate, wfx) &&
+               client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, reinterpret_cast<WAVEFORMATEX*>(&wfx),
+                                         nullptr) == S_OK;
+    };
+    ExclusiveLayout layout{};
+    if (accepts(fmt, layout.wfx)) {
+        return layout;
+    }
+    if (fmt.channels == 1) {
+        AudioFormat stereo = fmt;
+        stereo.channels = 2;
+        if (accepts(stereo, layout.wfx)) {
+            layout.upmixMono = true;
+            return layout;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -278,8 +311,8 @@ std::optional<unsigned> WasapiOutput::negotiateExclusiveRate(const AudioFormat& 
     }
     ensureComOnThisThread();
 
-    WAVEFORMATEXTENSIBLE wfx;
-    if (!toWaveFormat(fmt, wfx)) {
+    WAVEFORMATEXTENSIBLE probeFormat;
+    if (!toWaveFormat(fmt, probeFormat)) {
         return std::nullopt;
     }
     IAudioClient* client = activateClient();
@@ -288,12 +321,9 @@ std::optional<unsigned> WasapiOutput::negotiateExclusiveRate(const AudioFormat& 
     }
 
     const auto isSupported = [&](unsigned rate) {
-        WAVEFORMATEXTENSIBLE probe = wfx;
-        probe.Format.nSamplesPerSec = rate;
-        probe.Format.nAvgBytesPerSec = rate * probe.Format.nBlockAlign;
-        // En modo exclusivo ppClosestMatch debe ser nullptr: solo S_OK/error.
-        return client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,
-                                         reinterpret_cast<WAVEFORMATEX*>(&probe), nullptr) == S_OK;
+        AudioFormat candidate = fmt;
+        candidate.sampleRate = rate;
+        return pickExclusiveLayout(client, candidate).has_value(); // incluye mono -> estereo
     };
 
     std::optional<unsigned> picked;
@@ -312,6 +342,8 @@ bool WasapiOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
     lateBuffers_.store(0, std::memory_order_relaxed);
     invalidated_ = false;
     fadeInPending_ = false;
+    upmixMono_ = false;
+    deviceChannels_ = fmt.channels;
     const bool ok = exclusiveMode ? openExclusive(fmt) : openShared(fmt);
     if (!ok) {
         releaseAll();
@@ -362,20 +394,21 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
     if (!selectedDevice_) {
         return false;
     }
-    WAVEFORMATEXTENSIBLE wfx;
-    if (!toWaveFormat(fmt, wfx)) {
-        return false;
-    }
     audioClient_ = activateClient();
     if (audioClient_ == nullptr) {
         return false;
     }
     // Formato exacto o nada: sin AUTOCONVERTPCM, ni conversion ni mezcla de
-    // Windows (eso es lo que hace bit-perfect al modo exclusivo).
-    if (audioClient_->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE,
-                                        reinterpret_cast<WAVEFORMATEX*>(&wfx), nullptr) != S_OK) {
+    // Windows (eso es lo que hace bit-perfect al modo exclusivo). Unica
+    // excepcion: fuente mono en dispositivo solo estereo, que duplica la
+    // muestra (pickExclusiveLayout).
+    const auto layout = pickExclusiveLayout(audioClient_, fmt);
+    if (!layout) {
         return false;
     }
+    WAVEFORMATEXTENSIBLE wfx = layout->wfx;
+    upmixMono_ = layout->upmixMono;
+    deviceChannels_ = wfx.Format.nChannels;
 
     REFERENCE_TIME defaultPeriod = 0;
     REFERENCE_TIME minPeriod = 0;
@@ -432,7 +465,7 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
         return false;
     }
 
-    const std::size_t bytesPerFrame = engine::sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
+    const std::size_t bytesPerFrame = engine::sampleFormatBytes(fmt.sampleFormat) * deviceChannels_;
     staging_.assign(static_cast<std::size_t>(bufferFrameCount_) * bytesPerFrame, std::byte{0});
     stagedBytes_ = 0;
 
@@ -521,11 +554,20 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
     if (!started_ && !startStream()) {
         return 0;
     }
+    // staging_ esta en el formato del DISPOSITIVO; con upmix, cada byte de la
+    // fuente ocupa 2 en staging_ (muestra duplicada).
+    const std::size_t factor = upmixMono_ ? 2 : 1;
+    const std::size_t sampleBytes = engine::sampleFormatBytes(format_.sampleFormat);
     std::size_t consumed = 0;
     while (consumed < frames.size()) {
-        const std::size_t n = std::min(frames.size() - consumed, staging_.size() - stagedBytes_);
-        std::memcpy(staging_.data() + stagedBytes_, frames.data() + consumed, n);
-        stagedBytes_ += n;
+        const std::size_t n = std::min(frames.size() - consumed, (staging_.size() - stagedBytes_) / factor);
+        if (upmixMono_) {
+            engine::duplicateMonoToStereo(frames.subspan(consumed, n),
+                                          std::span<std::byte>(staging_).subspan(stagedBytes_, n * 2), sampleBytes);
+        } else {
+            std::memcpy(staging_.data() + stagedBytes_, frames.data() + consumed, n);
+        }
+        stagedBytes_ += n * factor;
         consumed += n;
         if (stagedBytes_ < staging_.size()) {
             break;
@@ -538,7 +580,7 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
         if (WaitForSingleObject(static_cast<HANDLE>(event_), 0) == WAIT_OBJECT_0) {
             lateBuffers_.fetch_add(1, std::memory_order_relaxed);
         } else if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
-            stagedBytes_ -= n;
+            stagedBytes_ -= n * factor;
             return consumed - n;
         }
         BYTE* data = nullptr;
@@ -554,12 +596,12 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
         }
         if (FAILED(bufferResult)) {
             invalidated_ = invalidated_ || bufferResult == AUDCLNT_E_DEVICE_INVALIDATED;
-            stagedBytes_ -= n;
+            stagedBytes_ -= n * factor;
             return consumed - n;
         }
         if (fadeInPending_) {
             fadeInPending_ = false;
-            applyRamp(staging_.data(), std::min<std::size_t>(fadeFrames(), bufferFrameCount_), format_.channels,
+            applyRamp(staging_.data(), std::min<std::size_t>(fadeFrames(), bufferFrameCount_), deviceChannels_,
                       format_.sampleFormat, /*fadeIn=*/true);
         }
         std::memcpy(data, staging_.data(), staging_.size());
@@ -664,10 +706,10 @@ void WasapiOutput::flush(bool endOfStream) {
         // Pausa o seek: la cola parcial baja a 0 en vez de cortarse en seco
         // (chasquido, confirmado al oido en la VM), y la siguiente
         // reanudacion sube desde 0. Fin de pista: el audio termina como esta.
-        const std::size_t bytesPerFrame = engine::sampleFormatBytes(format_.sampleFormat) * format_.channels;
+        const std::size_t bytesPerFrame = engine::sampleFormatBytes(format_.sampleFormat) * deviceChannels_;
         const std::size_t stagedFrames = stagedBytes_ / bytesPerFrame;
         const std::size_t rampFrames = std::min(stagedFrames, fadeFrames());
-        applyRamp(staging_.data() + (stagedFrames - rampFrames) * bytesPerFrame, rampFrames, format_.channels,
+        applyRamp(staging_.data() + (stagedFrames - rampFrames) * bytesPerFrame, rampFrames, deviceChannels_,
                   format_.sampleFormat, /*fadeIn=*/false);
         fadeInPending_ = true;
     }
