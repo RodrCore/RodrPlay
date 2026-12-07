@@ -38,7 +38,33 @@ void PlayerViewModel::playFile(const QString& fileName) {
         currentFile_ = fileName;
         emit currentFileChanged();
         emit isPlayingChanged();
+        emit statusChanged(); // el camino de audio se decide al abrir cada pista
     }
+}
+
+StatusText PlayerViewModel::statusText() const {
+    return describeStatus(controller_.playbackStatus(), !currentFile_.isEmpty());
+}
+
+QString PlayerViewModel::qualityHeadline() const {
+    return QString::fromStdString(statusText().headline);
+}
+
+QString PlayerViewModel::qualityDetail() const {
+    return QString::fromStdString(statusText().detail);
+}
+
+QString PlayerViewModel::volumeHint() const {
+    return QString::fromStdString(statusText().volumeHint);
+}
+
+bool PlayerViewModel::bitPerfect() const {
+    return controller_.playbackStatus().bitPerfect;
+}
+
+void PlayerViewModel::setVolume(qreal linear) {
+    controller_.setVolume(static_cast<float>(linear));
+    emit volumeChanged();
 }
 
 void PlayerViewModel::togglePlayPause() {

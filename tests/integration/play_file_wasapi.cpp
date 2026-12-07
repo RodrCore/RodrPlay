@@ -15,6 +15,7 @@
 #include "engine/decoder/FFmpegDecoder.h"
 #include "engine/decoder/WavDecoder.h"
 #include "engine/pipeline/RealtimePipeline.h"
+#include "ui/viewmodels/StatusText.h"
 
 using namespace rodrplay;
 
@@ -114,6 +115,10 @@ int main(int argc, char** argv) {
     const backends::WasapiOutput* outputView = output.get();
     engine::RealtimePipeline pipeline;
     pipeline.configure(std::move(decoder), std::move(output));
+    {
+        const auto status = rodrplay::ui::describeStatus(pipeline.status(), /*hasTrack=*/true);
+        std::printf("estado: %s - %s\n", status.headline.c_str(), status.detail.c_str());
+    }
     std::printf("salida real: %u Hz, %s%s\n", outputView->format().sampleRate,
                 outputView->isExclusive() ? "exclusivo" : "compartido",
                 outputView->isMonoUpmixed() ? " (mono duplicado a los 2 canales)" : "");

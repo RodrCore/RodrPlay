@@ -1,0 +1,69 @@
+#include "doctest.h"
+
+#include <string>
+
+#include "ui/viewmodels/StatusText.h"
+
+using namespace rodrplay::engine;
+using rodrplay::ui::describeStatus;
+
+namespace {
+
+bool contains(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+PlaybackStatus bitPerfectStatus() {
+    PlaybackStatus s;
+    s.bitPerfect = true;
+    s.exclusive = true;
+    s.source = {44100, 2, SampleFormat::PCM_S16};
+    s.output = s.source;
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("texto de estado: bit-perfect muestra modo, tasa y que el volumen es del sistema") {
+    const auto text = describeStatus(bitPerfectStatus(), /*hasTrack=*/true);
+    CHECK(text.headline == "Bit-perfect");
+    CHECK(contains(text.detail, "exclusiva"));
+    CHECK(contains(text.detail, "44100 Hz"));
+    CHECK(contains(text.volumeHint, "sistema"));
+    CHECK(contains(text.volumeHint, "DAC"));
+}
+
+TEST_CASE("texto de estado: sin pista no hay indicador ni aviso de volumen") {
+    const auto text = describeStatus(PlaybackStatus{}, /*hasTrack=*/false);
+    CHECK(text.headline.empty());
+    CHECK(text.detail.empty());
+    CHECK(text.volumeHint.empty());
+}
+
+TEST_CASE("texto de estado: no bit-perfect enumera todas las razones") {
+    PlaybackStatus s;
+    s.source = {96000, 1, SampleFormat::PCM_S16};
+    s.output = {44100, 2, SampleFormat::PCM_S16};
+    s.sharedOutput = true;
+    s.resampled = true;
+    s.monoDuplicated = true;
+    s.bitDepthReduced = true;
+    const auto text = describeStatus(s, true);
+    CHECK(text.headline == "No bit-perfect");
+    CHECK(contains(text.detail, "compartida"));
+    CHECK(contains(text.detail, "96000"));
+    CHECK(contains(text.detail, "44100"));
+    CHECK(contains(text.detail, "mono"));
+    CHECK(contains(text.detail, "16 bits"));
+    CHECK(text.volumeHint.empty()); // el volumen de la app funciona
+}
+
+TEST_CASE("texto de estado: backend que no garantiza (AAudio) lo dice") {
+    PlaybackStatus s;
+    s.exclusive = true;
+    s.outputNotGuaranteed = true;
+    s.source = s.output = {44100, 2, SampleFormat::PCM_S16};
+    const auto text = describeStatus(s, true);
+    CHECK(text.headline == "No bit-perfect");
+    CHECK(contains(text.detail, "garantizar"));
+}

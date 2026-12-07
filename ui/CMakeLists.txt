@@ -11,6 +11,7 @@ qt_add_executable(RodrPlay
     main.cpp
     viewmodels/PlayerViewModel.cpp
     viewmodels/PlayerViewModel.h
+    viewmodels/StatusText.h
 )
 
 qt_add_qml_module(RodrPlay

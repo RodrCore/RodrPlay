@@ -40,6 +40,7 @@ bool PlayerController::play(const std::string& path) {
     }
     pipeline_ = std::make_unique<engine::RealtimePipeline>();
     pipeline_->configure(std::move(decoder), outputFactory_());
+    pipeline_->setVolume(volume_);
     pipeline_->start();
     paused_ = false;
     return true;
@@ -76,6 +77,17 @@ bool PlayerController::isPlaying() const {
 
 std::uint64_t PlayerController::framesPlayed() const {
     return pipeline_ ? pipeline_->framesPlayed() : 0;
+}
+
+engine::PlaybackStatus PlayerController::playbackStatus() const {
+    return pipeline_ ? pipeline_->status() : engine::PlaybackStatus{};
+}
+
+void PlayerController::setVolume(float linear) {
+    volume_ = std::clamp(linear, 0.0f, 1.0f);
+    if (pipeline_) {
+        pipeline_->setVolume(volume_);
+    }
 }
 
 } // namespace rodrplay::core

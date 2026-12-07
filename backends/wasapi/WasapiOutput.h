@@ -62,6 +62,9 @@ public:
     // dos canales porque el dispositivo no acepta mono.
     bool isMonoUpmixed() const { return upmixMono_; }
 
+    // Exclusivo = formato exacto sin mezcla ni conversion de Windows.
+    engine::AudioOutputPath path() const override { return {exclusive_, exclusive_, upmixMono_}; }
+
     // AUDCLNT_E_DEVICE_INVALIDATED visto en write(): el DAC se desconecto.
     // Se lee desde el mismo hilo que escribe (el de audio), sin atomics.
     bool deviceLost() const override { return invalidated_; }

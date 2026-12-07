@@ -32,6 +32,15 @@ public:
     std::uint64_t totalFrames() const { return totalFrames_; }
     std::uint64_t framesPlayed() const;
 
+    // Estado real de la reproduccion actual (bit-perfect o no, y por que).
+    // Vacio (bitPerfect = false) si no hay pista cargada.
+    engine::PlaybackStatus playbackStatus() const;
+
+    // Volumen de la app, lineal 0..1; se recuerda entre pistas. Solo afecta la
+    // senal cuando la reproduccion no es bit-perfect (ver Pipeline::setVolume).
+    void setVolume(float linear);
+    float volume() const { return volume_; }
+
 private:
     static std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path);
 
@@ -40,6 +49,7 @@ private:
     engine::AudioFormat currentFormat_{};
     std::uint64_t totalFrames_ = 0;
     bool paused_ = false;
+    float volume_ = 1.0f;
 };
 
 } // namespace rodrplay::core

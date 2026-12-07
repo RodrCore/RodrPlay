@@ -26,6 +26,8 @@ public:
     bool seek(std::uint64_t framePosition) override;
     std::uint64_t framesPlayed() const override;
     bool deviceLost() const override;
+    PlaybackStatus status() const override { return status_; }
+    void setVolume(float linear) override;
 
 private:
     void decodeLoop();
@@ -56,6 +58,9 @@ private:
     std::atomic<bool> endOfStream_{false};
     std::atomic<bool> running_{false};
     std::atomic<bool> deviceLost_{false};
+    PlaybackStatus status_{};
+    std::atomic<float> volume_{1.0f};
+    float lastGain_ = 1.0f; // solo el hilo de audio
     std::atomic<std::uint64_t> framesPlayed_{0};
 
     static constexpr std::size_t kDecodeChunkFrames = 4096;

@@ -4,6 +4,7 @@
 
 #include "engine/decoder/Decoder.h"
 #include "engine/output/AudioOutput.h"
+#include "engine/pipeline/PlaybackStatus.h"
 
 namespace rodrplay::engine {
 
@@ -43,6 +44,15 @@ public:
     // quien lo posee debe llamar stop() y decidir que hacer (cambiar de
     // dispositivo, avisar a la UI).
     virtual bool deviceLost() const { return false; }
+
+    // Estado real de la reproduccion configurada (bit-perfect o no, y por
+    // que). Valido tras configure().
+    virtual PlaybackStatus status() const { return {}; }
+
+    // Volumen de la app, lineal 0..1. Solo se aplica a la senal cuando la
+    // reproduccion NO es bit-perfect; en bit-perfect se ignora (manda el
+    // volumen del sistema/DAC). Seguro de llamar desde cualquier hilo.
+    virtual void setVolume(float linear) { (void)linear; }
 };
 
 } // namespace rodrplay::engine

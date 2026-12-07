@@ -20,6 +20,26 @@ ApplicationWindow {
             text: playerViewModel.currentFile.length > 0 ? playerViewModel.currentFile : "Ningun archivo"
         }
 
+        // Indicador de estado (Etapa 3): bit-perfect o no, y por que.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: playerViewModel.qualityHeadline.length > 0
+            spacing: 2
+
+            Label {
+                text: playerViewModel.qualityHeadline
+                font.bold: true
+                color: playerViewModel.bitPerfect ? "#2e7d32" : "#b26a00"
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pixelSize: 12
+                opacity: 0.8
+                text: playerViewModel.qualityDetail
+            }
+        }
+
         Slider {
             id: seekSlider
             Layout.fillWidth: true
@@ -49,6 +69,34 @@ ApplicationWindow {
             Button {
                 text: "Actualizar lista"
                 onClicked: playerViewModel.refreshFiles()
+            }
+        }
+
+        // Volumen de la app: en bit-perfect no actua (manda el sistema/DAC),
+        // asi que se muestra atenuado con el aviso, no oculto.
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "Volumen" }
+                Slider {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: 1
+                    enabled: playerViewModel.volumeEnabled
+                    value: playerViewModel.volume
+                    onMoved: playerViewModel.volume = value
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: playerViewModel.volumeHint.length > 0
+                wrapMode: Text.WordWrap
+                font.pixelSize: 12
+                opacity: 0.8
+                text: playerViewModel.volumeHint
             }
         }
 

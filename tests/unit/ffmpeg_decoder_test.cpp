@@ -85,3 +85,14 @@ TEST_CASE("FFmpegDecoder decodifica FLAC (referencia de 440 Hz)") {
 TEST_CASE("FFmpegDecoder decodifica AAC/M4A (referencia de 440 Hz)") {
     checkFormatAndDecode("reference_tone.m4a");
 }
+
+TEST_CASE("FFmpegDecoder informa los bits del PCM original (FLAC 16 y 24, MP3 desconocido)") {
+    const auto bitsOf = [](const std::string& fileName) {
+        FFmpegDecoder decoder;
+        REQUIRE(decoder.open((fixturesDir() / fileName).string()));
+        return decoder.sourceBitDepth();
+    };
+    CHECK(bitsOf("reference_tone.flac") == 16);
+    CHECK(bitsOf("reference_tone_24bit.flac") == 24);
+    CHECK(bitsOf("reference_tone.mp3") == 0);
+}

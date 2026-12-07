@@ -77,6 +77,10 @@ AudioFormat FFmpegDecoder::format() const {
     return format_;
 }
 
+unsigned FFmpegDecoder::sourceBitDepth() const {
+    return codecCtx_ != nullptr ? static_cast<unsigned>(std::max(codecCtx_->bits_per_raw_sample, 0)) : 0;
+}
+
 void FFmpegDecoder::appendConvertedFrame() {
     const int outSamples = swr_get_out_samples(swr_, frame_->nb_samples);
     if (outSamples <= 0) {

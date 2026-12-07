@@ -18,6 +18,14 @@ struct AudioOutputCapabilities {
     bool supportsNativeDSD = false;
 };
 
+// Camino que tomo la salida tras un open() exitoso; alimenta el indicador de
+// estado (PlaybackStatus). Lo declara el backend, que es quien sabe que garantiza.
+struct AudioOutputPath {
+    bool exclusive = false;         // dispositivo abierto en modo exclusivo/directo
+    bool bitPerfectCapable = false; // el backend garantiza que en este modo nada toca la senal
+    bool monoUpmixed = false;       // fuente mono entregada duplicada a 2 canales
+};
+
 // One platform's audio output backend (AAudio, ALSA, WASAPI, CoreAudio, ...).
 //
 // write() runs on the real-time audio thread: no allocation, no locks, no
@@ -68,6 +76,10 @@ public:
     // de audio cuando write() devuelve menos de lo pedido, asi que debe ser
     // seguro de llamar desde ahi (sin bloquear ni reservar memoria).
     virtual bool deviceLost() const { return false; }
+
+    // Valid after a successful open(). Por defecto: compartido, sin garantia
+    // (lo correcto para un backend que no sabe mas, p. ej. AAudio hoy).
+    virtual AudioOutputPath path() const { return {}; }
 
     // Valid after a successful open().
     virtual AudioFormat format() const = 0;

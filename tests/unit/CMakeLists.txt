@@ -12,6 +12,8 @@ add_executable(engine_tests
     resampler_test.cpp
     rate_candidates_test.cpp
     realtime_pipeline_alloc_test.cpp
+    realtime_pipeline_status_test.cpp
+    status_text_test.cpp
     channel_upmix_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)

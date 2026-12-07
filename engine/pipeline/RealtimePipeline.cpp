@@ -1,10 +1,12 @@
 #include "engine/pipeline/RealtimePipeline.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <thread>
 #include <utility>
 
+#include "engine/dsp/Gain.h"
 #include "engine/format/AudioFormat.h"
 
 namespace rodrplay::engine {
@@ -42,6 +44,26 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
         outputFmt = fmt;
         output_->open(fmt, /*exclusiveMode=*/false);
     }
+
+    // Estado real, ya con la salida abierta (puede haber caido a compartido).
+    const AudioOutputPath path = output_->path();
+    status_ = PlaybackStatus{};
+    status_.source = fmt;
+    status_.output = outputFmt;
+    status_.exclusive = path.exclusive;
+    status_.sharedOutput = !path.exclusive;
+    status_.outputNotGuaranteed = path.exclusive && !path.bitPerfectCapable;
+    status_.resampled = resampler_ != nullptr;
+    status_.monoDuplicated = path.monoUpmixed;
+    if (path.monoUpmixed) {
+        status_.output.channels = 2;
+    }
+    // El decoder entrega siempre S16 (ver stage-3.md): una fuente de mas bits
+    // llega recortada. 0 = desconocido o con perdida: la referencia es el PCM
+    // decodificado.
+    status_.bitDepthReduced = fmt.sampleFormat == SampleFormat::PCM_S16 && decoder_->sourceBitDepth() > 16;
+    status_.bitPerfect = path.exclusive && path.bitPerfectCapable && !status_.resampled && !status_.monoDuplicated &&
+                         !status_.bitDepthReduced;
 
     bytesPerFrame_ = sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
     const std::size_t chunkBytes = kDecodeChunkFrames * bytesPerFrame_;
@@ -131,6 +153,10 @@ std::uint64_t RealtimePipeline::framesPlayed() const {
     return framesPlayed_.load(std::memory_order_relaxed);
 }
 
+void RealtimePipeline::setVolume(float linear) {
+    volume_.store(std::clamp(linear, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
 bool RealtimePipeline::deviceLost() const {
     return deviceLost_.load(std::memory_order_acquire);
 }
@@ -194,6 +220,19 @@ void RealtimePipeline::audioLoop() {
     // aqui. El unico IO es AudioOutput::write(), que cada backend garantiza
     // seguro para tiempo real.
     output_->onAudioThreadStart(); // p. ej. prioridad MMCSS en Windows, una vez por hilo
+
+    // Volumen de la app: solo si NO es bit-perfect (en bit-perfect no se toca
+    // ni una muestra; manda el volumen del sistema/DAC). Rampa dentro del
+    // chunk desde la ganancia anterior, sin saltos.
+    lastGain_ = volume_.load(std::memory_order_relaxed);
+    const auto applyVolume = [&](std::span<std::byte> data) {
+        if (status_.bitPerfect) {
+            return;
+        }
+        const float target = volume_.load(std::memory_order_relaxed);
+        applyGainRamp(data, status_.source.sampleFormat, status_.source.channels, lastGain_, target);
+        lastGain_ = target;
+    };
     for (;;) {
         // Entre chunks (nunca a mitad de uno): pausar/seek no esperan a que
         // el ring se vacie. Lo que quede en el ring suena al reanudar.
@@ -226,6 +265,7 @@ void RealtimePipeline::audioLoop() {
                         reinterpret_cast<std::int16_t*>(resampledChunk_.data()),
                         resampledChunk_.size() / sizeof(std::int16_t));
                     const std::size_t outBytes = resampler_->drain(outSpan) * channels * sizeof(std::int16_t);
+                    applyVolume(std::span<std::byte>(resampledChunk_).first(outBytes));
                     writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
                     if (deviceLost_.load(std::memory_order_relaxed)) {
                         break;
@@ -255,6 +295,7 @@ void RealtimePipeline::audioLoop() {
             const auto result = resampler_->process(inSpan, outSpan);
 
             const std::size_t outBytes = result.framesProduced * channels * sizeof(std::int16_t);
+            applyVolume(std::span<std::byte>(resampledChunk_).first(outBytes));
             writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
             // Progreso de la FUENTE, no bytes de salida ya resampleados: una
             // vez resampleado, escribir n bytes a output_ ya no corresponde
@@ -266,6 +307,7 @@ void RealtimePipeline::audioLoop() {
             continue;
         }
 
+        applyVolume(std::span<std::byte>(audioChunk_).first(bytesRead));
         const std::size_t sent = writeAll(std::span<const std::byte>(audioChunk_).first(bytesRead));
         if (bytesPerFrame_ > 0) {
             framesPlayed_.fetch_add(sent / bytesPerFrame_, std::memory_order_relaxed);

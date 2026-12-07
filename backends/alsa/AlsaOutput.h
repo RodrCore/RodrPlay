@@ -43,6 +43,8 @@ public:
     bool open(const engine::AudioFormat& format, bool exclusiveMode) override;
     std::size_t write(std::span<const std::byte> frames) override;
     engine::AudioFormat format() const override;
+    // hw:<card>,<dev> exacto: ALSA no mezcla ni resamplea, asi que garantiza bit-perfect.
+    engine::AudioOutputPath path() const override { return {exclusive_, exclusive_, false}; }
     void close() override;
 
     // Tarjeta/dispositivo a usar en modo exclusivo. Llamar antes de open();
@@ -58,6 +60,7 @@ private:
     snd_pcm_t* pcm_ = nullptr;
     engine::AudioFormat format_{};
     std::optional<std::pair<int, int>> selectedDevice_;
+    bool exclusive_ = false;
 };
 
 } // namespace rodrplay::backends

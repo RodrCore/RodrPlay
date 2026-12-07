@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "core/playback/PlayerController.h"
+#include "ui/viewmodels/StatusText.h"
 
 namespace rodrplay::ui {
 
@@ -19,6 +20,14 @@ class PlayerViewModel : public QObject {
     Q_PROPERTY(qreal positionSeconds READ positionSeconds NOTIFY positionChanged)
     Q_PROPERTY(qreal durationSeconds READ durationSeconds NOTIFY positionChanged)
     Q_PROPERTY(QStringList files READ files NOTIFY filesChanged)
+    // Indicador de estado (Etapa 3): ver StatusText.h.
+    Q_PROPERTY(QString qualityHeadline READ qualityHeadline NOTIFY statusChanged)
+    Q_PROPERTY(QString qualityDetail READ qualityDetail NOTIFY statusChanged)
+    Q_PROPERTY(bool bitPerfect READ bitPerfect NOTIFY statusChanged)
+    // Volumen de la app: sin efecto en bit-perfect (manda el sistema/DAC).
+    Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
+    Q_PROPERTY(bool volumeEnabled READ volumeEnabled NOTIFY statusChanged)
+    Q_PROPERTY(QString volumeHint READ volumeHint NOTIFY statusChanged)
 
 public:
     explicit PlayerViewModel(core::PlayerController::OutputFactory outputFactory, QObject* parent = nullptr);
@@ -28,6 +37,13 @@ public:
     qreal positionSeconds() const;
     qreal durationSeconds() const;
     QStringList files() const { return files_; }
+    QString qualityHeadline() const;
+    QString qualityDetail() const;
+    bool bitPerfect() const;
+    qreal volume() const { return controller_.volume(); }
+    void setVolume(qreal linear);
+    bool volumeEnabled() const { return !bitPerfect(); }
+    QString volumeHint() const;
 
     Q_INVOKABLE void refreshFiles();
     Q_INVOKABLE void playFile(const QString& fileName);
@@ -40,8 +56,12 @@ signals:
     void currentFileChanged();
     void positionChanged();
     void filesChanged();
+    void statusChanged();
+    void volumeChanged();
 
 private:
+    StatusText statusText() const;
+
     QString mediaDir() const;
 
     core::PlayerController controller_;

@@ -133,7 +133,9 @@ std::optional<unsigned> AlsaOutput::negotiateExclusiveRate(const AudioFormat& fm
 }
 
 bool AlsaOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
-    return exclusiveMode ? openExclusive(fmt) : openShared(fmt);
+    const bool ok = exclusiveMode ? openExclusive(fmt) : openShared(fmt);
+    exclusive_ = ok && exclusiveMode;
+    return ok;
 }
 
 bool AlsaOutput::openShared(const AudioFormat& fmt) {

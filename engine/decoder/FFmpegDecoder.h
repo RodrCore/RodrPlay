@@ -26,6 +26,8 @@ public:
 
     bool open(const std::string& path) override;
     AudioFormat format() const override;
+    // FLAC/WAV/ALAC: bits del PCM original (16, 24...); 0 en formatos con perdida.
+    unsigned sourceBitDepth() const override;
     std::size_t decode(std::span<std::byte> out) override;
     bool seek(std::uint64_t framePosition) override;
     std::uint64_t totalFrames() const override;

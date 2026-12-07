@@ -30,6 +30,11 @@ public:
     // Seeks to framePosition frames from the start of the stream.
     virtual bool seek(std::uint64_t framePosition) = 0;
 
+    // Bits por muestra del PCM original del archivo (16, 24...), o 0 si no
+    // aplica o no se sabe (formatos con perdida como MP3/AAC). Sirve para
+    // avisar cuando la salida de 16 bits recorta una fuente de mas bits.
+    virtual unsigned sourceBitDepth() const { return 0; }
+
     // Stream length in frames, or 0 if unknown (e.g. a live stream).
     virtual std::uint64_t totalFrames() const = 0;
 
