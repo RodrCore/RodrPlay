@@ -9,8 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg dev packages
-        run: sudo apt-get update && sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswresample-dev
+      # `ffmpeg` (CLI) es el decodificador de referencia de las pruebas bit-exact
+      # (tests/bitexact): misma version que las librerias del motor.
+      - name: Install FFmpeg dev packages and reference decoder
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libsoxr-dev libasound2-dev
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - name: Build

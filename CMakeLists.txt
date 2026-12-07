@@ -28,6 +28,7 @@ add_subdirectory(core)
 
 if(RODRPLAY_BUILD_TESTS)
     add_subdirectory(tests/unit)
+    add_subdirectory(tests/bitexact)
 endif()
 
 option(RODRPLAY_BUILD_UI "Build the Qt/QML UI (needs Qt6 for Android)" OFF)
