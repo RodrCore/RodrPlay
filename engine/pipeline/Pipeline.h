@@ -37,6 +37,12 @@ public:
     // Frames ya entregados a AudioOutput::write() desde el ultimo start().
     // Para una barra de progreso en la UI.
     virtual std::uint64_t framesPlayed() const = 0;
+
+    // Verdadero si el dispositivo de salida desaparecio durante la
+    // reproduccion. El pipeline ya se detuvo solo (isRunning() es falso);
+    // quien lo posee debe llamar stop() y decidir que hacer (cambiar de
+    // dispositivo, avisar a la UI).
+    virtual bool deviceLost() const { return false; }
 };
 
 } // namespace rodrplay::engine

@@ -6,6 +6,7 @@
 #include "engine/resample/Resampler.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -111,12 +112,22 @@ public:
     }
 
     std::size_t write(std::span<const std::byte> frames) override {
+        if (lost_.load()) {
+            return 0;
+        }
         if (writeDelayMs_ > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(writeDelayMs_));
         }
         written_.insert(written_.end(), frames.begin(), frames.end());
+        if (loseAfterBytes_ > 0 && written_.size() >= loseAfterBytes_) {
+            lost_.store(true); // simula desenchufar el DAC a mitad de pista
+        }
         return frames.size();
     }
+
+    bool deviceLost() const override { return lost_.load(); }
+    // Tras escribir al menos n bytes, el "dispositivo" desaparece: write() devuelve 0.
+    void loseDeviceAfterBytes(std::size_t n) { loseAfterBytes_ = n; }
 
     AudioFormat format() const override { return format_; }
     void close() override {}
@@ -140,6 +151,8 @@ private:
     bool lastFlushEndOfStream_ = false;
     int audioThreadStarts_ = 0;
     int writeDelayMs_ = 0;
+    std::size_t loseAfterBytes_ = 0;
+    std::atomic<bool> lost_{false};
 };
 
 // AudioOutput fake: negocia una tasa, pero el open() exclusivo posterior
@@ -278,6 +291,38 @@ TEST_CASE("stop() es inmediato aunque el ring tenga datos pendientes (pausa)") {
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     CHECK(stopMs < 120);
     CHECK(pipeline.framesPlayed() < sourceFrames);
+}
+
+TEST_CASE("dispositivo perdido: el pipeline se detiene, avisa y deja de consumir el ring") {
+    // 100000 frames (~400 KB) no caben en el ring (256 KB): si el pipeline
+    // siguiera consumiendo, tardaria mucho mas de 1 s en llegar al final.
+    constexpr std::size_t sourceFrames = 100000;
+    auto output = std::make_unique<RateAwareOutput>(std::nullopt);
+    output->loseDeviceAfterBytes(20000);
+    RateAwareOutput* outputPtr = output.get();
+
+    RealtimePipeline pipeline;
+    pipeline.configure(std::make_unique<FiniteDecoder>(sourceFrames), std::move(output));
+    CHECK_FALSE(pipeline.deviceLost());
+    pipeline.start();
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (!pipeline.deviceLost() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(pipeline.deviceLost());
+    CHECK_FALSE(pipeline.isRunning());
+
+    // No sigue escribiendo ni consumiendo: lo escrito se queda quieto.
+    const std::size_t writtenAtLoss = outputPtr->writtenBytes();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(outputPtr->writtenBytes() == writtenAtLoss);
+    CHECK(pipeline.framesPlayed() < sourceFrames);
+
+    // stop() posterior (PlayerController/destructor) une los hilos sin bloquear.
+    const auto t0 = std::chrono::steady_clock::now();
+    pipeline.stop();
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(120));
 }
 
 TEST_CASE("pausa y reanudar no pierde ni duplica audio") {

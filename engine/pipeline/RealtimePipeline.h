@@ -25,10 +25,16 @@ public:
     bool isRunning() const override;
     bool seek(std::uint64_t framePosition) override;
     std::uint64_t framesPlayed() const override;
+    bool deviceLost() const override;
 
 private:
     void decodeLoop();
     void audioLoop();
+    // Entrega todo `bytes` a output_->write(); devuelve los bytes entregados.
+    // Si write() deja de avanzar y el dispositivo se perdio, detiene el
+    // pipeline (ver onDeviceLost) y devuelve lo entregado hasta ahi.
+    std::size_t writeAll(std::span<const std::byte> bytes);
+    void onDeviceLost();
 
     std::unique_ptr<Decoder> decoder_;
     std::unique_ptr<AudioOutput> output_;
@@ -49,6 +55,7 @@ private:
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> endOfStream_{false};
     std::atomic<bool> running_{false};
+    std::atomic<bool> deviceLost_{false};
     std::atomic<std::uint64_t> framesPlayed_{0};
 
     static constexpr std::size_t kDecodeChunkFrames = 4096;

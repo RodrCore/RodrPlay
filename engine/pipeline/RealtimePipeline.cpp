@@ -80,6 +80,7 @@ void RealtimePipeline::start() {
     stopRequested_.store(false, std::memory_order_relaxed);
     endOfStream_.store(false, std::memory_order_relaxed);
     audioReachedEnd_ = false;
+    deviceLost_.store(false, std::memory_order_relaxed);
     decodeThread_ = std::thread(&RealtimePipeline::decodeLoop, this);
     audioThread_ = std::thread(&RealtimePipeline::audioLoop, this);
     running_.store(true, std::memory_order_relaxed);
@@ -122,6 +123,34 @@ bool RealtimePipeline::seek(std::uint64_t framePosition) {
 
 std::uint64_t RealtimePipeline::framesPlayed() const {
     return framesPlayed_.load(std::memory_order_relaxed);
+}
+
+bool RealtimePipeline::deviceLost() const {
+    return deviceLost_.load(std::memory_order_acquire);
+}
+
+void RealtimePipeline::onDeviceLost() {
+    // Corre en el hilo de audio: solo atomics. stopRequested_ hace salir al
+    // hilo de decodificacion (que si no esperaria para siempre a que el ring
+    // se vacie); los hilos se unen despues, cuando el dueño llame stop().
+    deviceLost_.store(true, std::memory_order_release);
+    stopRequested_.store(true, std::memory_order_relaxed);
+    running_.store(false, std::memory_order_relaxed);
+}
+
+std::size_t RealtimePipeline::writeAll(std::span<const std::byte> bytes) {
+    std::size_t sent = 0;
+    while (sent < bytes.size()) {
+        const std::size_t n = output_->write(bytes.subspan(sent));
+        if (n == 0) {
+            if (output_->deviceLost()) {
+                onDeviceLost();
+            }
+            break;
+        }
+        sent += n;
+    }
+    return sent;
 }
 
 void RealtimePipeline::decodeLoop() {
@@ -179,14 +208,9 @@ void RealtimePipeline::audioLoop() {
                         reinterpret_cast<std::int16_t*>(resampledChunk_.data()),
                         resampledChunk_.size() / sizeof(std::int16_t));
                     const std::size_t outBytes = resampler_->drain(outSpan) * channels * sizeof(std::int16_t);
-                    std::size_t sent = 0;
-                    while (sent < outBytes) {
-                        const std::size_t n = output_->write(
-                            std::span<const std::byte>(resampledChunk_).subspan(sent, outBytes - sent));
-                        if (n == 0) {
-                            break;
-                        }
-                        sent += n;
+                    writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
+                    if (deviceLost_.load(std::memory_order_relaxed)) {
+                        break;
                     }
                 }
                 audioReachedEnd_ = true;
@@ -213,32 +237,23 @@ void RealtimePipeline::audioLoop() {
             const auto result = resampler_->process(inSpan, outSpan);
 
             const std::size_t outBytes = result.framesProduced * channels * sizeof(std::int16_t);
-            std::size_t sent = 0;
-            while (sent < outBytes) {
-                const std::size_t n =
-                    output_->write(std::span<const std::byte>(resampledChunk_).subspan(sent, outBytes - sent));
-                if (n == 0) {
-                    break;
-                }
-                sent += n;
-            }
+            writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
             // Progreso de la FUENTE, no bytes de salida ya resampleados: una
             // vez resampleado, escribir n bytes a output_ ya no corresponde
             // 1:1 con frames de origen.
             framesPlayed_.fetch_add(result.framesConsumed, std::memory_order_relaxed);
+            if (deviceLost_.load(std::memory_order_relaxed)) {
+                break;
+            }
             continue;
         }
 
-        std::size_t sent = 0;
-        while (sent < bytesRead) {
-            const std::size_t n = output_->write(std::span<const std::byte>(audioChunk_).subspan(sent, bytesRead - sent));
-            if (n == 0) {
-                break;
-            }
-            sent += n;
-            if (bytesPerFrame_ > 0) {
-                framesPlayed_.fetch_add(n / bytesPerFrame_, std::memory_order_relaxed);
-            }
+        const std::size_t sent = writeAll(std::span<const std::byte>(audioChunk_).first(bytesRead));
+        if (bytesPerFrame_ > 0) {
+            framesPlayed_.fetch_add(sent / bytesPerFrame_, std::memory_order_relaxed);
+        }
+        if (deviceLost_.load(std::memory_order_relaxed)) {
+            break;
         }
     }
 }

@@ -63,6 +63,12 @@ public:
     // (prioridad en tiempo real, inicializar COM). Por defecto nada.
     virtual void onAudioThreadStart() {}
 
+    // Verdadero si el dispositivo desaparecio (p. ej. se desenchufo el DAC):
+    // write() ya no entrega nada y no volvera a hacerlo. Lo consulta el hilo
+    // de audio cuando write() devuelve menos de lo pedido, asi que debe ser
+    // seguro de llamar desde ahi (sin bloquear ni reservar memoria).
+    virtual bool deviceLost() const { return false; }
+
     // Valid after a successful open().
     virtual AudioFormat format() const = 0;
 

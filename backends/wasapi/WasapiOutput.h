@@ -58,6 +58,10 @@ public:
     // a compartido en silencio si exclusivo falla; esto permite comprobarlo).
     bool isExclusive() const { return exclusive_; }
 
+    // AUDCLNT_E_DEVICE_INVALIDATED visto en write(): el DAC se desconecto.
+    // Se lee desde el mismo hilo que escribe (el de audio), sin atomics.
+    bool deviceLost() const override { return invalidated_; }
+
     // Cuantas veces (modo exclusivo) el motor ya habia pedido el siguiente
     // buffer antes de que write() lo tuviera listo: cada una es un posible
     // corte audible. Metrica de latencia que pide CLAUDE.md (tiempo real).
