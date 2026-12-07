@@ -360,7 +360,7 @@ TEST_CASE("tasa no nativa resamplea y framesPlayed cuenta frames de la fuente") 
     CHECK(pipeline.framesPlayed() == sourceFrames);
 
     // La salida debe ser exactamente la de un Resampler de referencia con el
-    // mismo calentamiento (2 chunks de silencio), un process() del chunk y el
+    // mismo calentamiento (8 chunks de silencio y uno de 16 chunks), un process() del chunk y el
     // drain() de fin de stream: prueba que la senal se transformo (no paso
     // igual) y que no se perdio la cola que retiene el filtro.
     constexpr std::size_t kChunk = 4096;
@@ -368,8 +368,12 @@ TEST_CASE("tasa no nativa resamplea y framesPlayed cuenta frames de la fuente") 
     REQUIRE(reference.valid());
     std::vector<std::int16_t> silence(kChunk * 2, 0);
     std::vector<std::int16_t> refOut((kChunk * 48000 / 44100 + kChunk) * 2);
-    reference.process(silence, refOut);
-    reference.process(silence, refOut);
+    for (int i = 0; i < 8; ++i) {
+        reference.process(silence, refOut);
+    }
+    std::vector<std::int16_t> bigSilence(silence.size() * 16, 0);
+    std::vector<std::int16_t> bigOut(refOut.size() * 16);
+    reference.process(bigSilence, bigOut);
     const auto srcBytes = FiniteDecoder::generate(sourceFrames);
     std::vector<std::int16_t> src(srcBytes.size() / 2);
     std::memcpy(src.data(), srcBytes.data(), srcBytes.size());

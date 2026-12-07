@@ -54,19 +54,25 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
             (kDecodeChunkFrames * outputFmt.sampleRate) / fmt.sampleRate + kDecodeChunkFrames;
         resampledChunk_.assign(resampledFrameCapacity * outBytesPerFrame, std::byte{0});
 
-        // Calentamiento en el hilo de control: medido con un contador de
-        // malloc/calloc/realloc que libsoxr asigna internamente en sus dos
-        // primeras llamadas a process() (crecimiento perezoso de sus
-        // buffers internos), no en las siguientes, siempre que el tamano
-        // del chunk sea el mismo. Sin esto, esas asignaciones ocurririan
-        // dentro de audioLoop() (hilo de tiempo real), violando la regla
-        // "el hilo de audio no reserva memoria".
+        // Calentamiento en el hilo de control. libsoxr reserva por su cuenta
+        // cuando sus buffers internos crecen (de forma perezosa, y con pasos
+        // que dependen del par de tasas). Medido con un contador de
+        // malloc/calloc/realloc sobre 112 pares de tasas (22.05-192 kHz,
+        // mono/estereo) con entrada siempre de kDecodeChunkFrames: con 2
+        // llamadas aun reservaba en 42 de 112 pares; 8 llamadas del tamano
+        // del chunk mas una de 16 chunks (que fuerza el crecimiento de la
+        // cola de entrada, usada por drain()) dejan 0 reservas en process()
+        // (6000 llamadas) y en drain(). Por eso el hilo de audio solo
+        // alimenta al resampler con chunks completos (ver audioLoop).
         std::vector<std::int16_t> warmupInput(kDecodeChunkFrames * fmt.channels, 0);
         const auto warmupOutSpan = std::span<std::int16_t>(
             reinterpret_cast<std::int16_t*>(resampledChunk_.data()), resampledChunk_.size() / sizeof(std::int16_t));
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < kResamplerWarmupChunks; ++i) {
             resampler_->process(warmupInput, warmupOutSpan);
         }
+        std::vector<std::int16_t> bigInput(warmupInput.size() * kResamplerWarmupBigChunkMultiple, 0);
+        std::vector<std::int16_t> bigOutput(warmupOutSpan.size() * kResamplerWarmupBigChunkMultiple, 0);
+        resampler_->process(bigInput, bigOutput);
     } else {
         resampledChunk_.clear();
     }
@@ -194,15 +200,27 @@ void RealtimePipeline::audioLoop() {
         if (stopRequested_.load(std::memory_order_relaxed)) {
             break;
         }
+        // Con resampler, solo chunks completos (salvo la cola al fin de pista):
+        // tamanos de entrada variables hacen crecer los buffers de libsoxr en
+        // pleno hilo de audio (medido: reservas aun con calentamiento largo).
+        if (resampler_ && !endOfStream_.load(std::memory_order_acquire) &&
+            ring_->availableToRead() < audioChunk_.size()) {
+            // shortcut: mismo sondeo que decodeLoop, mismo criterio para upgrade.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
         const std::size_t bytesRead = ring_->read(std::span<std::byte>(audioChunk_));
         if (bytesRead == 0) {
             if (endOfStream_.load(std::memory_order_acquire) && ring_->availableToRead() == 0) {
                 if (resampler_) {
                     // Fin de pista: lo que el filtro de libsoxr aun retiene
                     // (la latencia del filtro) tambien es audio de la pista.
-                    // shortcut: no se midio si el vaciado final de libsoxr
-                    // reserva memoria (si lo hace es una vez, al fin de pista);
-                    // medir con el contador de malloc si molesta.
+                    // shortcut: la cola parcial + drain() pueden reservar memoria
+                    // una vez por pista (medido: ~9% de 560 combinaciones de
+                    // tasa y largo de cola; con chunks completos y el
+                    // calentamiento de configure() drain() no reserva). Es al fin
+                    // de pista, con el buffer del dispositivo lleno; subir de
+                    // nivel si hace falta fin de pista sin malloc (p. ej. gapless).
                     const std::size_t channels = bytesPerFrame_ / sizeof(std::int16_t);
                     const auto outSpan = std::span<std::int16_t>(
                         reinterpret_cast<std::int16_t*>(resampledChunk_.data()),

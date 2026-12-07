@@ -59,6 +59,8 @@ private:
     std::atomic<std::uint64_t> framesPlayed_{0};
 
     static constexpr std::size_t kDecodeChunkFrames = 4096;
+    static constexpr int kResamplerWarmupChunks = 8;
+    static constexpr std::size_t kResamplerWarmupBigChunkMultiple = 16;
     static constexpr std::size_t kRingCapacityBytes = std::size_t{1} << 18;
 };
 
