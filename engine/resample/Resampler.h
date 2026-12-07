@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <span>
 
+#include "engine/format/AudioFormat.h"
+
 namespace rodrplay::engine {
 
 // Resampler de tasa de muestreo via libsoxr. Solo existe cuando el
@@ -18,8 +20,11 @@ namespace rodrplay::engine {
 class Resampler {
 public:
     // Asigna el estado de libsoxr: llamar solo desde el hilo de control
-    // (configure()), nunca desde el hilo de audio.
-    Resampler(unsigned channels, unsigned inputRate, unsigned outputRate);
+    // (configure()), nunca desde el hilo de audio. `format` es PCM_S16 o
+    // PCM_S32 (enteros; otro valor deja el resampler invalido): decide que
+    // sobrecargas de process()/drain() son validas.
+    Resampler(unsigned channels, unsigned inputRate, unsigned outputRate,
+              SampleFormat format = SampleFormat::PCM_S16);
     ~Resampler();
 
     Resampler(const Resampler&) = delete;
@@ -40,14 +45,19 @@ public:
     // (input.size()/channels * outputRate/inputRate + input.size()/channels)
     // frames, o process() puede no consumir todo el input en una llamada.
     Result process(std::span<const std::int16_t> input, std::span<std::int16_t> output);
+    // Igual, para un Resampler creado con PCM_S32 (muestras de 32 bits, la
+    // resolucion de un FLAC de 24 bits justificado a la izquierda).
+    Result process(std::span<const std::int32_t> input, std::span<std::int32_t> output);
 
     // Fin de stream: vacia a `output` lo que el filtro aun retiene (del orden
     // de su latencia). Devuelve los frames escritos; 0 si ya no queda nada.
     // Llamar una sola vez, tras el ultimo process().
     std::size_t drain(std::span<std::int16_t> output);
+    std::size_t drain(std::span<std::int32_t> output);
 
 private:
     unsigned channels_ = 0;
+    SampleFormat format_ = SampleFormat::PCM_S16;
     void* soxr_ = nullptr;
 };
 

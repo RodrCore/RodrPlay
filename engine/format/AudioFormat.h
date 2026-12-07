@@ -20,6 +20,9 @@ struct AudioFormat {
     std::uint32_t sampleRate = 0;
     std::uint16_t channels = 0;
     SampleFormat sampleFormat = SampleFormat::PCM_S16;
+    // Bits con informacion dentro del contenedor (justificados a la izquierda):
+    // 24 para un FLAC de 24 bits entregado en PCM_S32. 0 = todo el contenedor.
+    std::uint8_t validBits = 0;
 
     friend bool operator==(const AudioFormat&, const AudioFormat&) = default;
 };

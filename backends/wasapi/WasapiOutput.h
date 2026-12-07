@@ -73,6 +73,19 @@ public:
     // dos canales porque el dispositivo no acepta mono.
     bool isMonoUpmixed() const { return upmixMono_; }
 
+    // Contenedor con el que quedo abierto el dispositivo (ensanchado respecto a
+    // la fuente si no acepto el exacto).
+    engine::SampleFormat deviceFormat() const { return deviceFormat_; }
+
+    // Ensanche de contenedor sin perdida (16 -> 24/32 bits) si el dispositivo
+    // no abre el formato exacto: ver pickExclusiveLayout.
+    bool supportsHighBitDepth(const engine::AudioFormat& highDepthFormat) const override;
+
+    // Diagnostico: en exclusivo solo se abre el dispositivo con este contenedor
+    // (p. ej. S32 para probar el ensanche en un dispositivo que acepta 16 bits).
+    // Llamar antes de open().
+    void forceContainer(engine::SampleFormat container) { forcedContainer_ = container; }
+
     // Exclusivo = formato exacto sin mezcla ni conversion de Windows.
     engine::AudioOutputPath path() const override { return {exclusive_, exclusive_, upmixMono_}; }
 
@@ -108,6 +121,10 @@ private:
     // (== format_.channels salvo con upmix); staging_ esta en ese formato.
     bool upmixMono_ = false;
     std::uint16_t deviceChannels_ = 0;
+    // Contenedor con el que se abrio el dispositivo (== format_.sampleFormat
+    // salvo ensanche); staging_ esta en este formato.
+    engine::SampleFormat deviceFormat_ = engine::SampleFormat::PCM_S16;
+    std::optional<engine::SampleFormat> forcedContainer_;
     bool invalidated_ = false; // AUDCLNT_E_DEVICE_INVALIDATED visto (DAC desconectado)
     bool fadeInPending_ = false; // tras una pausa: el primer buffer sube desde 0
     bool started_ = false; // solo exclusivo: ver writeExclusive()/drain()

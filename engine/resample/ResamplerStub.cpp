@@ -10,8 +10,8 @@
 
 namespace rodrplay::engine {
 
-Resampler::Resampler(unsigned channels, unsigned inputRate, unsigned outputRate)
-    : channels_(channels) {
+Resampler::Resampler(unsigned channels, unsigned inputRate, unsigned outputRate, SampleFormat format)
+    : channels_(channels), format_(format) {
     (void)inputRate;
     (void)outputRate;
 }
@@ -29,6 +29,17 @@ Resampler::Result Resampler::process(std::span<const std::int16_t> input, std::s
 }
 
 std::size_t Resampler::drain(std::span<std::int16_t> output) {
+    (void)output;
+    return 0;
+}
+
+Resampler::Result Resampler::process(std::span<const std::int32_t> input, std::span<std::int32_t> output) {
+    (void)input;
+    (void)output;
+    return Result{};
+}
+
+std::size_t Resampler::drain(std::span<std::int32_t> output) {
     (void)output;
     return 0;
 }

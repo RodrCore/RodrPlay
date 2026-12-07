@@ -35,6 +35,12 @@ public:
     // avisar cuando la salida de 16 bits recorta una fuente de mas bits.
     virtual unsigned sourceBitDepth() const { return 0; }
 
+    // Pide conservar la profundidad original (PCM_S32 con validBits) en vez de
+    // recortar a 16 bits. Lo llama el pipeline antes de decodificar, solo si la
+    // salida acepta mas de 16 bits. Devuelve false (y sigue en S16) si el
+    // decoder no lo soporta o la fuente no pasa de 16 bits.
+    virtual bool enableHighBitDepth() { return false; }
+
     // Stream length in frames, or 0 if unknown (e.g. a live stream).
     virtual std::uint64_t totalFrames() const = 0;
 

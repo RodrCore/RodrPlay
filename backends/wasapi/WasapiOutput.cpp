@@ -24,6 +24,7 @@
 #include "engine/format/AudioFormat.h"
 #include "engine/output/ChannelUpmix.h"
 #include "engine/output/RateCandidates.h"
+#include "engine/output/SampleConvert.h"
 
 namespace rodrplay::backends {
 
@@ -96,19 +97,28 @@ constexpr GUID kSubtypeIeeeFloat = {
 
 bool toWaveFormat(const AudioFormat& fmt, WAVEFORMATEXTENSIBLE& wfx) {
     WORD bitsPerSample;
+    WORD validBits;
     GUID subFormat;
     switch (fmt.sampleFormat) {
     case SampleFormat::PCM_S16:
-        bitsPerSample = 16;
+        bitsPerSample = validBits = 16;
+        subFormat = kSubtypePcm;
+        break;
+    case SampleFormat::PCM_S24: // empaquetado en 3 bytes
+        bitsPerSample = validBits = 24;
+        subFormat = kSubtypePcm;
+        break;
+    case SampleFormat::PCM_S32: // bits utiles justificados a la izquierda (0 = los 32)
+        bitsPerSample = 32;
+        validBits = fmt.validBits != 0 ? fmt.validBits : 32;
         subFormat = kSubtypePcm;
         break;
     case SampleFormat::PCM_F32:
-        bitsPerSample = 32;
+        bitsPerSample = validBits = 32;
         subFormat = kSubtypeIeeeFloat;
         break;
     default:
-        // shortcut: PCM_S24/PCM_S32 y DSD/DoP no estan mapeados todavia.
-        // Subir cuando haga falta (Etapa 1+/4).
+        // shortcut: DSD/DoP no esta mapeado todavia (Etapa 4).
         return false;
     }
 
@@ -120,7 +130,7 @@ bool toWaveFormat(const AudioFormat& fmt, WAVEFORMATEXTENSIBLE& wfx) {
     wfx.Format.nBlockAlign = static_cast<WORD>(fmt.channels * bitsPerSample / 8);
     wfx.Format.nAvgBytesPerSec = wfx.Format.nSamplesPerSec * wfx.Format.nBlockAlign;
     wfx.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
-    wfx.Samples.wValidBitsPerSample = bitsPerSample;
+    wfx.Samples.wValidBitsPerSample = validBits;
     // Mascara de canales: solo mono/estereo cubiertos por ahora (igual que
     // los fixtures de prueba usados en Etapa 1/2). Canales mayores quedan
     // para cuando haga falta reproducir multicanal.
@@ -136,28 +146,77 @@ bool toWaveFormat(const AudioFormat& fmt, WAVEFORMATEXTENSIBLE& wfx) {
 // el dispositivo solo acepta estereo (lo comun en DAC y tarjetas), el mismo
 // formato en estereo con cada muestra duplicada a los dos canales
 // (ChannelUpmix.h): mismas muestras en cada canal, sin ganancia ni mezcla.
+//
+// El contenedor tambien puede ensancharse sin perder bits (DAC que no abre a
+// 16: 16 -> 24/32; 24 en 32 o al reves): las muestras estan justificadas a la
+// izquierda, asi que ensanchar es anadir bytes bajos a cero (SampleConvert.h).
+// Se prefiere ensanchar a duplicar mono: lo primero sigue siendo bit-perfect.
 struct ExclusiveLayout {
     WAVEFORMATEXTENSIBLE wfx;
     bool upmixMono = false;
+    SampleFormat deviceFormat = SampleFormat::PCM_S16; // contenedor con el que se abre el dispositivo
 };
 
-std::optional<ExclusiveLayout> pickExclusiveLayout(IAudioClient* client, const AudioFormat& fmt) {
-    // En modo exclusivo ppClosestMatch debe ser nullptr: solo S_OK/error.
-    const auto accepts = [&](const AudioFormat& candidate, WAVEFORMATEXTENSIBLE& wfx) {
-        return toWaveFormat(candidate, wfx) &&
-               client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, reinterpret_cast<WAVEFORMATEX*>(&wfx),
-                                         nullptr) == S_OK;
-    };
-    ExclusiveLayout layout{};
-    if (accepts(fmt, layout.wfx)) {
-        return layout;
+struct Container {
+    SampleFormat format;
+    std::uint8_t validBits;
+};
+
+// Contenedores sin perdida para `fmt`, del exacto a los mas anchos. Devuelve cuantos.
+std::size_t losslessContainers(const AudioFormat& fmt, Container (&out)[4]) {
+    std::size_t n = 0;
+    out[n++] = {fmt.sampleFormat, fmt.validBits};
+    switch (fmt.sampleFormat) {
+    case SampleFormat::PCM_S16:
+        out[n++] = {SampleFormat::PCM_S24, 24};
+        out[n++] = {SampleFormat::PCM_S32, 24};
+        out[n++] = {SampleFormat::PCM_S32, 32};
+        break;
+    case SampleFormat::PCM_S24:
+        out[n++] = {SampleFormat::PCM_S32, 24};
+        out[n++] = {SampleFormat::PCM_S32, 32};
+        break;
+    case SampleFormat::PCM_S32:
+        if (fmt.validBits != 0 && fmt.validBits <= 24) {
+            out[n++] = {SampleFormat::PCM_S24, 24};
+            out[n++] = {SampleFormat::PCM_S32, 32};
+        }
+        break;
+    default:
+        break; // F32 (y lo no mapeado): solo el formato exacto
     }
-    if (fmt.channels == 1) {
-        AudioFormat stereo = fmt;
-        stereo.channels = 2;
-        if (accepts(stereo, layout.wfx)) {
-            layout.upmixMono = true;
-            return layout;
+    return n;
+}
+
+// `onlyContainer` (diagnostico, ver WasapiOutput::forceContainer) descarta los
+// contenedores distintos: permite probar el ensanche en un dispositivo que
+// acepta el formato exacto.
+std::optional<ExclusiveLayout> pickExclusiveLayout(IAudioClient* client, const AudioFormat& fmt,
+                                                   std::optional<SampleFormat> onlyContainer = std::nullopt) {
+    Container containers[4];
+    const std::size_t count = losslessContainers(fmt, containers);
+    ExclusiveLayout layout{};
+    // Canales nativos primero (cualquier contenedor), duplicar mono despues.
+    for (const bool upmix : {false, true}) {
+        if (upmix && fmt.channels != 1) {
+            break;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            if (onlyContainer && containers[i].format != *onlyContainer) {
+                continue;
+            }
+            AudioFormat candidate = fmt;
+            candidate.sampleFormat = containers[i].format;
+            candidate.validBits = containers[i].validBits;
+            candidate.channels = upmix ? 2 : fmt.channels;
+            // En modo exclusivo ppClosestMatch debe ser nullptr: solo S_OK/error.
+            if (toWaveFormat(candidate, layout.wfx) &&
+                client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, reinterpret_cast<WAVEFORMATEX*>(&layout.wfx),
+                                          nullptr) == S_OK) {
+                layout.upmixMono = upmix;
+                layout.deviceFormat = candidate.sampleFormat;
+                return layout;
+            }
         }
     }
     return std::nullopt;
@@ -173,7 +232,7 @@ constexpr DWORD kEventTimeoutMs = 1000;
 constexpr REFERENCE_TIME kPreferredExclusivePeriod = 50 * 10'000; // 50 ms
 constexpr unsigned kFadeMs = 5; // rampa al pausar/reanudar en exclusivo
 
-// Rampa lineal sobre `frames` frames intercalados (S16 o F32): fadeIn sube
+// Rampa lineal sobre `frames` frames intercalados (S16, S24, S32 o F32): fadeIn sube
 // de 0 a 1, si no baja de 1 a 0. Solo toca el borde de una pausa/reanudacion,
 // nunca el audio en reproduccion continua (eso romperia el bit-perfect).
 void applyRamp(std::byte* data, std::size_t frames, unsigned channels, SampleFormat format, bool fadeIn) {
@@ -186,6 +245,19 @@ void applyRamp(std::byte* data, std::size_t frames, unsigned channels, SampleFor
                 std::int16_t sample;
                 std::memcpy(&sample, data + index * sizeof(sample), sizeof(sample));
                 sample = static_cast<std::int16_t>(static_cast<float>(sample) * gain);
+                std::memcpy(data + index * sizeof(sample), &sample, sizeof(sample));
+            } else if (format == SampleFormat::PCM_S24) {
+                std::byte* b = data + index * 3;
+                const std::int32_t sample = (static_cast<std::int32_t>(static_cast<std::int8_t>(b[2])) << 16) |
+                                            (static_cast<std::int32_t>(b[1]) << 8) | static_cast<std::int32_t>(b[0]);
+                const auto scaled = static_cast<std::int32_t>(static_cast<double>(sample) * gain);
+                b[0] = static_cast<std::byte>(scaled & 0xFF);
+                b[1] = static_cast<std::byte>((scaled >> 8) & 0xFF);
+                b[2] = static_cast<std::byte>((scaled >> 16) & 0xFF);
+            } else if (format == SampleFormat::PCM_S32) {
+                std::int32_t sample;
+                std::memcpy(&sample, data + index * sizeof(sample), sizeof(sample));
+                sample = static_cast<std::int32_t>(static_cast<double>(sample) * gain);
                 std::memcpy(data + index * sizeof(sample), &sample, sizeof(sample));
             } else if (format == SampleFormat::PCM_F32) {
                 float sample;
@@ -400,7 +472,7 @@ std::optional<unsigned> WasapiOutput::negotiateExclusiveRate(const AudioFormat& 
     const auto isSupported = [&](unsigned rate) {
         AudioFormat candidate = fmt;
         candidate.sampleRate = rate;
-        return pickExclusiveLayout(client, candidate).has_value(); // incluye mono -> estereo
+        return pickExclusiveLayout(client, candidate, forcedContainer_).has_value(); // incluye ensanche y mono -> estereo
     };
 
     std::optional<unsigned> picked;
@@ -409,6 +481,27 @@ std::optional<unsigned> WasapiOutput::negotiateExclusiveRate(const AudioFormat& 
     }
     client->Release();
     return picked; // nullopt: ya nativo, o ninguna tasa candidata sirve
+}
+
+bool WasapiOutput::supportsHighBitDepth(const AudioFormat& highDepthFormat) const {
+    if (!selectedDevice_) {
+        return true; // solo hay compartido: el motor de Windows convierte
+    }
+    ensureComOnThisThread();
+    IAudioClient* client = activateClient();
+    if (client == nullptr) {
+        return false;
+    }
+    const auto isSupported = [&](unsigned rate) {
+        AudioFormat candidate = highDepthFormat;
+        candidate.sampleRate = rate;
+        return pickExclusiveLayout(client, candidate, forcedContainer_).has_value();
+    };
+    // A la tasa de la fuente o, si no, a una que el pipeline resamplee (en S32).
+    const bool ok = isSupported(highDepthFormat.sampleRate) ||
+                    engine::pickNativeRate(highDepthFormat.sampleRate, isSupported).has_value();
+    client->Release();
+    return ok;
 }
 
 bool WasapiOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
@@ -421,6 +514,7 @@ bool WasapiOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
     fadeInPending_ = false;
     upmixMono_ = false;
     deviceChannels_ = fmt.channels;
+    deviceFormat_ = fmt.sampleFormat;
     const bool ok = exclusiveMode ? openExclusive(fmt) : openShared(fmt);
     if (!ok) {
         releaseAll();
@@ -479,13 +573,14 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
     // Windows (eso es lo que hace bit-perfect al modo exclusivo). Unica
     // excepcion: fuente mono en dispositivo solo estereo, que duplica la
     // muestra (pickExclusiveLayout).
-    const auto layout = pickExclusiveLayout(audioClient_, fmt);
+    const auto layout = pickExclusiveLayout(audioClient_, fmt, forcedContainer_);
     if (!layout) {
         return false;
     }
     WAVEFORMATEXTENSIBLE wfx = layout->wfx;
     upmixMono_ = layout->upmixMono;
     deviceChannels_ = wfx.Format.nChannels;
+    deviceFormat_ = layout->deviceFormat;
 
     REFERENCE_TIME defaultPeriod = 0;
     REFERENCE_TIME minPeriod = 0;
@@ -542,7 +637,7 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
         return false;
     }
 
-    const std::size_t bytesPerFrame = engine::sampleFormatBytes(fmt.sampleFormat) * deviceChannels_;
+    const std::size_t bytesPerFrame = engine::sampleFormatBytes(deviceFormat_) * deviceChannels_;
     staging_.assign(static_cast<std::size_t>(bufferFrameCount_) * bytesPerFrame, std::byte{0});
     stagedBytes_ = 0;
 
@@ -631,20 +726,29 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
     if (!started_ && !startStream()) {
         return 0;
     }
-    // staging_ esta en el formato del DISPOSITIVO; con upmix, cada byte de la
-    // fuente ocupa 2 en staging_ (muestra duplicada).
-    const std::size_t factor = upmixMono_ ? 2 : 1;
+    // staging_ esta en el formato del DISPOSITIVO (contenedor ensanchado y/o
+    // mono duplicado): n cuenta bytes de la FUENTE, staged los bytes que
+    // ocupan en staging_.
     const std::size_t sampleBytes = engine::sampleFormatBytes(format_.sampleFormat);
+    const std::size_t deviceSampleBytes = engine::sampleFormatBytes(deviceFormat_);
+    const std::size_t factor = upmixMono_ ? 2 : 1;
+    const bool sameLayout = deviceFormat_ == format_.sampleFormat;
     std::size_t consumed = 0;
     while (consumed < frames.size()) {
-        const std::size_t n = std::min(frames.size() - consumed, (staging_.size() - stagedBytes_) / factor);
-        if (upmixMono_) {
-            engine::duplicateMonoToStereo(frames.subspan(consumed, n),
-                                          std::span<std::byte>(staging_).subspan(stagedBytes_, n * 2), sampleBytes);
+        const std::size_t samples = std::min((frames.size() - consumed) / sampleBytes,
+                                             (staging_.size() - stagedBytes_) / (deviceSampleBytes * factor));
+        const std::size_t n = samples * sampleBytes;
+        const std::size_t staged = samples * deviceSampleBytes * factor;
+        const auto in = frames.subspan(consumed, n);
+        const auto out = std::span<std::byte>(staging_).subspan(stagedBytes_, staged);
+        if (!sameLayout) {
+            engine::convertPcm(in, format_.sampleFormat, out, deviceFormat_, upmixMono_);
+        } else if (upmixMono_) {
+            engine::duplicateMonoToStereo(in, out, sampleBytes);
         } else {
-            std::memcpy(staging_.data() + stagedBytes_, frames.data() + consumed, n);
+            std::memcpy(out.data(), in.data(), n);
         }
-        stagedBytes_ += n * factor;
+        stagedBytes_ += staged;
         consumed += n;
         if (stagedBytes_ < staging_.size()) {
             break;
@@ -657,7 +761,7 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
         if (WaitForSingleObject(static_cast<HANDLE>(event_), 0) == WAIT_OBJECT_0) {
             lateBuffers_.fetch_add(1, std::memory_order_relaxed);
         } else if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
-            stagedBytes_ -= n * factor;
+            stagedBytes_ -= staged;
             return consumed - n;
         }
         BYTE* data = nullptr;
@@ -673,13 +777,13 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
         }
         if (FAILED(bufferResult)) {
             invalidated_ = invalidated_ || bufferResult == AUDCLNT_E_DEVICE_INVALIDATED;
-            stagedBytes_ -= n * factor;
+            stagedBytes_ -= staged;
             return consumed - n;
         }
         if (fadeInPending_) {
             fadeInPending_ = false;
             applyRamp(staging_.data(), std::min<std::size_t>(fadeFrames(), bufferFrameCount_), deviceChannels_,
-                      format_.sampleFormat, /*fadeIn=*/true);
+                      deviceFormat_, /*fadeIn=*/true);
         }
         std::memcpy(data, staging_.data(), staging_.size());
         renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
@@ -783,11 +887,11 @@ void WasapiOutput::flush(bool endOfStream) {
         // Pausa o seek: la cola parcial baja a 0 en vez de cortarse en seco
         // (chasquido, confirmado al oido en la VM), y la siguiente
         // reanudacion sube desde 0. Fin de pista: el audio termina como esta.
-        const std::size_t bytesPerFrame = engine::sampleFormatBytes(format_.sampleFormat) * deviceChannels_;
+        const std::size_t bytesPerFrame = engine::sampleFormatBytes(deviceFormat_) * deviceChannels_;
         const std::size_t stagedFrames = stagedBytes_ / bytesPerFrame;
         const std::size_t rampFrames = std::min(stagedFrames, fadeFrames());
         applyRamp(staging_.data() + (stagedFrames - rampFrames) * bytesPerFrame, rampFrames, deviceChannels_,
-                  format_.sampleFormat, /*fadeIn=*/false);
+                  deviceFormat_, /*fadeIn=*/false);
         fadeInPending_ = true;
     }
     drain();

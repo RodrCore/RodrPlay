@@ -96,3 +96,41 @@ TEST_CASE("FFmpegDecoder informa los bits del PCM original (FLAC 16 y 24, MP3 de
     CHECK(bitsOf("reference_tone_24bit.flac") == 24);
     CHECK(bitsOf("reference_tone.mp3") == 0);
 }
+
+TEST_CASE("FFmpegDecoder::enableHighBitDepth conserva los 24 bits de un FLAC como PCM_S32 justificado") {
+    FFmpegDecoder decoder;
+    REQUIRE(decoder.open((fixturesDir() / "reference_tone_24bit.flac").string()));
+    REQUIRE(decoder.format().sampleFormat == SampleFormat::PCM_S16); // por defecto sigue recortando
+    REQUIRE(decoder.enableHighBitDepth());
+    CHECK(decoder.format().sampleFormat == SampleFormat::PCM_S32);
+    CHECK(decoder.format().validBits == 24);
+
+    std::vector<std::byte> buffer(16384);
+    std::int64_t frames = 0;
+    std::int32_t maxAbs = 0;
+    bool lowByteAlwaysZero = true;
+    for (;;) {
+        const std::size_t n = decoder.decode(buffer);
+        if (n == 0) {
+            break;
+        }
+        const auto* samples = reinterpret_cast<const std::int32_t*>(buffer.data());
+        for (std::size_t i = 0; i < n / 4; ++i) {
+            lowByteAlwaysZero = lowByteAlwaysZero && (samples[i] & 0xFF) == 0;
+            maxAbs = std::max(maxAbs, std::abs(samples[i]));
+        }
+        frames += static_cast<std::int64_t>(n / 4);
+    }
+    CHECK(frames > 20000);
+    CHECK(lowByteAlwaysZero);  // 24 bits utiles en un contenedor de 32
+    CHECK(maxAbs > (1 << 26)); // el tono llega a ~0.5 de escala: lejos de un valor de 16 bits sin justificar
+}
+
+TEST_CASE("FFmpegDecoder::enableHighBitDepth no cambia nada en fuentes de 16 bits ni con perdida") {
+    for (const char* name : {"reference_tone.flac", "reference_tone.mp3", "reference_tone.m4a"}) {
+        FFmpegDecoder decoder;
+        REQUIRE(decoder.open((fixturesDir() / name).string()));
+        CHECK_FALSE(decoder.enableHighBitDepth());
+        CHECK(decoder.format().sampleFormat == SampleFormat::PCM_S16);
+    }
+}

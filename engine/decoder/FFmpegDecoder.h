@@ -28,12 +28,16 @@ public:
     AudioFormat format() const override;
     // FLAC/WAV/ALAC: bits del PCM original (16, 24...); 0 en formatos con perdida.
     unsigned sourceBitDepth() const override;
+    // Entrega PCM_S32 (justificado a la izquierda, validBits = bits de la
+    // fuente) en vez de recortar a S16. No hace nada si la fuente no pasa de 16 bits.
+    bool enableHighBitDepth() override;
     std::size_t decode(std::span<std::byte> out) override;
     bool seek(std::uint64_t framePosition) override;
     std::uint64_t totalFrames() const override;
     void close() override;
 
 private:
+    bool initConverter(int outFormat);
     bool decodeNextFrameIntoLeftover();
     void appendConvertedFrame();
 
@@ -43,6 +47,7 @@ private:
     AVPacket* packet_ = nullptr;
     AVFrame* frame_ = nullptr;
     int streamIndex_ = -1;
+    int outBytesPerSample_ = 2;
     bool sentFlushPacket_ = false;
 
     AudioFormat format_{};

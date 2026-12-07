@@ -29,8 +29,19 @@ TEST_CASE("texto de estado: bit-perfect muestra modo, tasa y que el volumen es d
     CHECK(text.headline == "Bit-perfect");
     CHECK(contains(text.detail, "exclusiva"));
     CHECK(contains(text.detail, "44100 Hz"));
+    CHECK(contains(text.detail, "16 bits"));
     CHECK(contains(text.volumeHint, "sistema"));
     CHECK(contains(text.volumeHint, "DAC"));
+}
+
+TEST_CASE("texto de estado: bit-perfect con 24 bits utiles en contenedor de 32 dice 24 bits") {
+    auto status = bitPerfectStatus();
+    status.source.sampleFormat = SampleFormat::PCM_S32;
+    status.source.validBits = 24;
+    status.output = status.source;
+    const auto text = describeStatus(status, /*hasTrack=*/true);
+    CHECK(contains(text.detail, "24 bits"));
+    CHECK_FALSE(contains(text.detail, "32 bits"));
 }
 
 TEST_CASE("texto de estado: sin pista no hay indicador ni aviso de volumen") {

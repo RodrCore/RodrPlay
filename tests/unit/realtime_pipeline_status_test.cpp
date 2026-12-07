@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "engine/decoder/Decoder.h"
+#include "engine/dsp/Gain.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
 
@@ -32,8 +33,30 @@ public:
         }
     }
     bool open(const std::string&) override { return true; }
-    AudioFormat format() const override { return {sampleRate_, static_cast<std::uint16_t>(channels_), SampleFormat::PCM_S16}; }
+    AudioFormat format() const override {
+        AudioFormat f{sampleRate_, static_cast<std::uint16_t>(channels_), highDepth_ ? SampleFormat::PCM_S32 : SampleFormat::PCM_S16};
+        f.validBits = highDepth_ ? 24 : 0;
+        return f;
+    }
     unsigned sourceBitDepth() const override { return sourceBits_; }
+    // Con `highDepthCapable`, enableHighBitDepth() reexpresa la rampa en S32
+    // justificado (muestra << 8, 24 bits validos), como haria FFmpegDecoder.
+    bool enableHighBitDepth() override {
+        if (!highDepthCapable || highDepth_) {
+            return false;
+        }
+        std::vector<std::byte> wide(data_.size() * 2);
+        for (std::size_t i = 0; i < data_.size() / 2; ++i) {
+            std::int16_t s;
+            std::memcpy(&s, &data_[i * 2], 2);
+            const std::int32_t w = static_cast<std::int32_t>(s) * 256;
+            std::memcpy(&wide[i * 4], &w, 4);
+        }
+        data_ = std::move(wide);
+        highDepth_ = true;
+        return true;
+    }
+    bool highDepthCapable = false;
     std::size_t decode(std::span<std::byte> out) override {
         const std::size_t n = std::min(out.size(), data_.size() - offset_);
         std::memcpy(out.data(), data_.data() + offset_, n);
@@ -52,6 +75,7 @@ private:
     unsigned channels_;
     std::vector<std::byte> data_;
     std::size_t offset_ = 0;
+    bool highDepth_ = false;
 };
 
 // Salida fake con el camino configurable (compartido / exclusivo, capaz o no
@@ -68,6 +92,8 @@ public:
         return true;
     }
     AudioOutputPath path() const override { return path_; }
+    bool supportsHighBitDepth(const AudioFormat&) const override { return highDepth; }
+    bool highDepth = false;
     std::size_t write(std::span<const std::byte> frames) override {
         captured_.insert(captured_.end(), frames.begin(), frames.end());
         return frames.size();
@@ -193,4 +219,76 @@ TEST_CASE("volumen: sin bit-perfect (compartido) el volumen si cambia la senal")
         CHECK(std::abs(sampleAt(half, i) - expected) <= 1);
         CHECK(sampleAt(muted, i) == 0);
     }
+}
+
+TEST_CASE("Gain: S32 escala sin saturar y recorta en los extremos") {
+    std::int32_t samples[] = {1000000000, -1000000000, 2147483647, -2147483647 - 1, 0};
+    applyGainRamp(std::as_writable_bytes(std::span(samples)), SampleFormat::PCM_S32, 1, 0.5f, 0.5f);
+    CHECK(samples[0] == 500000000);
+    CHECK(samples[1] == -500000000);
+    CHECK(samples[2] == 1073741823);
+    CHECK(samples[3] == -1073741824);
+    CHECK(samples[4] == 0);
+
+    std::int32_t unity[] = {123456789, -987654321};
+    applyGainRamp(std::as_writable_bytes(std::span(unity)), SampleFormat::PCM_S32, 1, 1.0f, 1.0f);
+    CHECK(unity[0] == 123456789);
+    CHECK(unity[1] == -987654321);
+}
+
+TEST_CASE("alta profundidad: fuente de 24 bits y salida que la lleva llega en S32 sin recorte") {
+    auto decoder = std::make_unique<RampDecoder>(20000, 24);
+    decoder->highDepthCapable = true;
+    auto output = std::make_unique<PathOutput>(kExclusiveCapable);
+    output->highDepth = true;
+    PathOutput* outputPtr = output.get();
+    RealtimePipeline pipeline;
+    pipeline.configure(std::move(decoder), std::move(output));
+    CHECK(pipeline.status().source.sampleFormat == SampleFormat::PCM_S32);
+    CHECK_FALSE(pipeline.status().bitDepthReduced);
+    CHECK(pipeline.status().bitPerfect);
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (pipeline.framesPlayed() < 20000 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pipeline.stop();
+    REQUIRE(outputPtr->captured().size() == 20000u * 2 * 4);
+    std::int32_t s;
+    std::memcpy(&s, outputPtr->captured().data() + 5 * 4, 4);
+    CHECK(s == (5 - 10000) * 256); // la rampa, escalada a 24 bits, intacta
+}
+
+TEST_CASE("alta profundidad: sin soporte de la salida la fuente de 24 bits se recorta y se avisa") {
+    auto decoder = std::make_unique<RampDecoder>(100, 24);
+    decoder->highDepthCapable = true;
+    const auto status = statusFor(std::move(decoder), std::make_unique<PathOutput>(kExclusiveCapable));
+    CHECK(status.source.sampleFormat == SampleFormat::PCM_S16);
+    CHECK(status.bitDepthReduced);
+    CHECK_FALSE(status.bitPerfect);
+}
+
+TEST_CASE("alta profundidad: resampleo S32 produce S32 y no es bit-perfect") {
+    auto decoder = std::make_unique<RampDecoder>(20000, 24, 44100, 2);
+    decoder->highDepthCapable = true;
+    auto output = std::make_unique<PathOutput>(kExclusiveCapable, 48000u);
+    output->highDepth = true;
+    PathOutput* outputPtr = output.get();
+    RealtimePipeline pipeline;
+    pipeline.configure(std::move(decoder), std::move(output));
+    CHECK(pipeline.status().resampled);
+    CHECK_FALSE(pipeline.status().bitPerfect);
+    CHECK(pipeline.status().output.sampleFormat == SampleFormat::PCM_S32);
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (pipeline.framesPlayed() < 20000 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pipeline.stop();
+    // ~20000 * 48000/44100 frames de salida, estereo, 4 bytes por muestra.
+    const std::size_t frames = outputPtr->captured().size() / 8;
+    CHECK(frames > 21000);
+    CHECK(frames < 23500); // + cola del filtro de soxr (drain)
 }

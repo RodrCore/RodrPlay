@@ -65,10 +65,13 @@ std::unique_ptr<Decoder> makeDecoder(const std::string& path) {
 }
 
 // Decodifica todo el archivo directamente con el decoder del motor.
-Bytes decodeDirect(const std::string& path) {
+Bytes decodeDirect(const std::string& path, bool highBitDepth = false) {
     auto decoder = makeDecoder(path);
     REQUIRE(decoder->open(path));
-    REQUIRE(decoder->format().sampleFormat == SampleFormat::PCM_S16);
+    if (highBitDepth) {
+        REQUIRE(decoder->enableHighBitDepth());
+    }
+    REQUIRE(decoder->format().sampleFormat == (highBitDepth ? SampleFormat::PCM_S32 : SampleFormat::PCM_S16));
     Bytes all;
     Bytes chunk(16384);
     for (;;) {
@@ -81,12 +84,13 @@ Bytes decodeDirect(const std::string& path) {
     return all;
 }
 
-// Decodificador de referencia: el CLI de FFmpeg, PCM s16le crudo por stdout,
-// mismo numero de canales y tasa que el archivo (sin remuestreo ni mezcla).
-std::optional<Bytes> decodeWithReferenceCli(const std::string& path) {
+// Decodificador de referencia: el CLI de FFmpeg, PCM crudo por stdout
+// (`pcmFormat`: s16le o s32le), mismo numero de canales y tasa que el archivo
+// (sin remuestreo ni mezcla).
+std::optional<Bytes> decodeWithReferenceCli(const std::string& path, const std::string& pcmFormat = "s16le") {
 #if defined(__linux__)
     const std::string command =
-        "ffmpeg -v error -nostdin -i '" + path + "' -f s16le -acodec pcm_s16le - 2>/dev/null";
+        "ffmpeg -v error -nostdin -i '" + path + "' -f " + pcmFormat + " -acodec pcm_" + pcmFormat + " - 2>/dev/null";
     FILE* pipe = popen(command.c_str(), "r");
     if (pipe == nullptr) {
         return std::nullopt;
@@ -201,6 +205,20 @@ TEST_CASE("decodificador == referencia ffmpeg (bit a bit): FLAC, WAV, MP3, AAC")
         INFO("archivo " << std::string(name));
         requireIdentical(decodeDirect(path), *reference);
     }
+}
+
+TEST_CASE("FLAC de 24 bits en alta profundidad == referencia ffmpeg s32le (bit a bit)") {
+    const std::string path = fixturePath("reference_tone_24bit.flac");
+    const auto reference = decodeWithReferenceCli(path, "s32le");
+    if (!reference) {
+        const char* required = std::getenv("RODRPLAY_REQUIRE_REFERENCE_DECODER");
+        if (required != nullptr && std::string(required) == "1") {
+            FAIL("falta el decodificador de referencia y RODRPLAY_REQUIRE_REFERENCE_DECODER=1");
+        }
+        WARN_MESSAGE(false, "saltado (sin ffmpeg): reference_tone_24bit.flac");
+        return;
+    }
+    requireIdentical(decodeDirect(path, /*highBitDepth=*/true), *reference);
 }
 
 TEST_CASE("FLAC y WAV del mismo audio decodifican a las mismas muestras (sin perdida)") {

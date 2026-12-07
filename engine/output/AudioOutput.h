@@ -77,6 +77,16 @@ public:
     // seguro de llamar desde ahi (sin bloquear ni reservar memoria).
     virtual bool deviceLost() const { return false; }
 
+    // Verdadero si el backend sabe abrir y entregar `highDepthFormat` (PCM_S32
+    // con los bits utiles de la fuente en `validBits`; la tasa puede ser la de
+    // la fuente aunque el dispositivo pida otra: el pipeline resamplea) sin
+    // perder bits: ensanchandolo a lo que acepte el dispositivo. Mientras sea
+    // falso, el pipeline pide al decoder 16 bits aunque la fuente tenga mas.
+    virtual bool supportsHighBitDepth(const AudioFormat& highDepthFormat) const {
+        (void)highDepthFormat;
+        return false;
+    }
+
     // Valid after a successful open(). Por defecto: compartido, sin garantia
     // (lo correcto para un backend que no sabe mas, p. ej. AAudio hoy).
     virtual AudioOutputPath path() const { return {}; }

@@ -44,13 +44,7 @@ bool FFmpegDecoder::open(const std::string& path) {
         return false;
     }
 
-    AVChannelLayout outLayout;
-    av_channel_layout_default(&outLayout, codecCtx_->ch_layout.nb_channels);
-    const int swrRet =
-        swr_alloc_set_opts2(&swr_, &outLayout, AV_SAMPLE_FMT_S16, codecCtx_->sample_rate, &codecCtx_->ch_layout,
-                             codecCtx_->sample_fmt, codecCtx_->sample_rate, 0, nullptr);
-    av_channel_layout_uninit(&outLayout);
-    if (swrRet < 0 || swr_ == nullptr || swr_init(swr_) < 0) {
+    if (!initConverter(AV_SAMPLE_FMT_S16)) {
         return false;
     }
 
@@ -73,6 +67,41 @@ bool FFmpegDecoder::open(const std::string& path) {
     return true;
 }
 
+// (Re)crea el convertidor de formato de muestra hacia `outFormat` (S16 o
+// S32). Mismo canal y tasa que el archivo: aqui no se remuestrea.
+bool FFmpegDecoder::initConverter(int outFormat) {
+    if (swr_ != nullptr) {
+        swr_free(&swr_);
+        swr_ = nullptr;
+    }
+    AVChannelLayout outLayout;
+    av_channel_layout_default(&outLayout, codecCtx_->ch_layout.nb_channels);
+    const int swrRet = swr_alloc_set_opts2(&swr_, &outLayout, static_cast<AVSampleFormat>(outFormat),
+                                            codecCtx_->sample_rate, &codecCtx_->ch_layout, codecCtx_->sample_fmt,
+                                            codecCtx_->sample_rate, 0, nullptr);
+    av_channel_layout_uninit(&outLayout);
+    if (swrRet < 0 || swr_ == nullptr || swr_init(swr_) < 0) {
+        return false;
+    }
+    outBytesPerSample_ = outFormat == AV_SAMPLE_FMT_S32 ? 4 : 2;
+    return true;
+}
+
+bool FFmpegDecoder::enableHighBitDepth() {
+    // Solo fuentes sin perdida de mas de 16 bits; antes de la primera decode().
+    if (codecCtx_ == nullptr || sourceBitDepth() <= 16 || format_.sampleFormat != SampleFormat::PCM_S16 ||
+        !leftover_.empty()) {
+        return false;
+    }
+    if (!initConverter(AV_SAMPLE_FMT_S32)) {
+        initConverter(AV_SAMPLE_FMT_S16); // dejar el decoder utilizable en S16
+        return false;
+    }
+    format_.sampleFormat = SampleFormat::PCM_S32;
+    format_.validBits = static_cast<std::uint8_t>(std::min(sourceBitDepth(), 32u));
+    return true;
+}
+
 AudioFormat FFmpegDecoder::format() const {
     return format_;
 }
@@ -87,7 +116,7 @@ void FFmpegDecoder::appendConvertedFrame() {
         return;
     }
     const int channels = format_.channels;
-    const int bytesPerSample = 2; // AV_SAMPLE_FMT_S16
+    const int bytesPerSample = outBytesPerSample_;
     std::vector<std::byte> converted(static_cast<std::size_t>(outSamples) * channels * bytesPerSample);
     auto* outPtr = reinterpret_cast<std::uint8_t*>(converted.data());
     const int convertedSamples =

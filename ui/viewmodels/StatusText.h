@@ -21,8 +21,13 @@ inline StatusText describeStatus(const engine::PlaybackStatus& status, bool hasT
     }
     if (status.bitPerfect) {
         text.headline = "Bit-perfect";
-        text.detail = "Salida exclusiva · " + std::to_string(status.output.sampleRate) + " Hz · " +
-                      std::to_string(status.output.channels) + (status.output.channels == 1 ? " canal" : " canales");
+        // Bits de la fuente conservados (el contenedor del dispositivo puede ser mas ancho).
+        const unsigned bits = status.output.validBits != 0
+                                  ? status.output.validBits
+                                  : static_cast<unsigned>(engine::sampleFormatBytes(status.output.sampleFormat) * 8);
+        text.detail = "Salida exclusiva · " + std::to_string(bits) + " bits · " +
+                      std::to_string(status.output.sampleRate) + " Hz · " + std::to_string(status.output.channels) +
+                      (status.output.channels == 1 ? " canal" : " canales");
         text.volumeHint = "Volumen controlado por el sistema o el DAC (bit-perfect)";
         return text;
     }

@@ -67,25 +67,39 @@ namespace {
 // cantidades variables (no siempre 4096 frames).
 class IrregularDecoder final : public Decoder {
 public:
-    explicit IrregularDecoder(std::size_t frames) : total_(frames) {}
+    // wide: fuente ya en S32 (24 bits utiles), como tras enableHighBitDepth().
+    explicit IrregularDecoder(std::size_t frames, bool wide = false)
+        : total_(frames), sampleBytes_(wide ? 4 : 2) {}
 
     bool open(const std::string&) override { return true; }
-    AudioFormat format() const override { return {44100, 2, SampleFormat::PCM_S16}; }
+    AudioFormat format() const override {
+        AudioFormat f{44100, 2, sampleBytes_ == 4 ? SampleFormat::PCM_S32 : SampleFormat::PCM_S16};
+        f.validBits = sampleBytes_ == 4 ? 24 : 0;
+        return f;
+    }
 
     std::size_t decode(std::span<std::byte> buffer) override {
         if (produced_ >= total_) {
             return 0;
         }
         std::this_thread::sleep_for(std::chrono::microseconds(500));
-        const std::size_t maxFrames = buffer.size() / 4;
+        const std::size_t frameBytes = 2 * sampleBytes_;
+        const std::size_t maxFrames = buffer.size() / frameBytes;
         std::size_t frames = 1 + rng_() % maxFrames;
         frames = std::min(frames, total_ - produced_);
         for (std::size_t i = 0; i < frames * 2; ++i) {
-            const std::int16_t sample = static_cast<std::int16_t>(((produced_ + i) * 37) % 20000 - 10000);
-            std::memcpy(buffer.data() + i * 2, &sample, 2);
+            const std::int32_t sample =
+                static_cast<std::int32_t>(((produced_ + i) * 37) % 20000) - 10000;
+            if (sampleBytes_ == 4) {
+                const std::int32_t wide = sample * 256;
+                std::memcpy(buffer.data() + i * 4, &wide, 4);
+            } else {
+                const auto narrow = static_cast<std::int16_t>(sample);
+                std::memcpy(buffer.data() + i * 2, &narrow, 2);
+            }
         }
         produced_ += frames;
-        return frames * 4;
+        return frames * frameBytes;
     }
 
     bool seek(std::uint64_t) override { return true; }
@@ -94,6 +108,7 @@ public:
 
 private:
     std::size_t total_;
+    std::size_t sampleBytes_;
     std::size_t produced_ = 0;
     std::mt19937 rng_{12345};
 };
@@ -103,7 +118,9 @@ public:
     explicit DiscardingOutput(unsigned negotiatedRate) : rate_(negotiatedRate) {}
 
     AudioOutputCapabilities queryCapabilities() const override { return {}; }
-    std::optional<unsigned> negotiateExclusiveRate(const AudioFormat&) const override { return rate_; }
+    std::optional<unsigned> negotiateExclusiveRate(const AudioFormat&) const override {
+        return rate_;
+    }
     bool open(const AudioFormat& fmt, bool) override {
         format_ = fmt;
         return true;
@@ -123,27 +140,31 @@ private:
 TEST_CASE("el hilo de audio no reserva memoria mientras resamplea (lecturas parciales del ring)") {
     // Tasas de salida que antes reservaban en pleno audio con el calentamiento
     // de 2 llamadas: subida grande, subida corta y bajada.
-    for (const unsigned outRate : {48000u, 192000u, 32000u}) {
-        constexpr std::size_t kFrames = 400000;
-        RealtimePipeline pipeline;
-        pipeline.configure(std::make_unique<IrregularDecoder>(kFrames), std::make_unique<DiscardingOutput>(outRate));
-        gAudioThreadAllocs.store(0);
-        pipeline.start();
+    // En S16 y con la fuente de 24 bits ya en S32 (enableHighBitDepth).
+    for (const bool wide : {false, true}) {
+        for (const unsigned outRate : {48000u, 192000u, 32000u}) {
+            constexpr std::size_t kFrames = 400000;
+            RealtimePipeline pipeline;
+            pipeline.configure(std::make_unique<IrregularDecoder>(kFrames, wide),
+                               std::make_unique<DiscardingOutput>(outRate));
+            gAudioThreadAllocs.store(0);
+            pipeline.start();
 
-        // Se mide solo en la zona estable: sin el arranque (hilo nuevo) ni el
-        // final de pista (cola parcial + drain, una vez por pista).
-        while (pipeline.framesPlayed() < 20000) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        gArmed.store(true);
-        while (pipeline.framesPlayed() < kFrames - 60000) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        gArmed.store(false);
-        pipeline.stop();
+            // Se mide solo en la zona estable: sin el arranque (hilo nuevo) ni el
+            // final de pista (cola parcial + drain, una vez por pista).
+            while (pipeline.framesPlayed() < 20000) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            gArmed.store(true);
+            while (pipeline.framesPlayed() < kFrames - 60000) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            gArmed.store(false);
+            pipeline.stop();
 
-        INFO("tasa de salida " << outRate);
-        CHECK(gAudioThreadAllocs.load() == 0);
+            INFO("tasa de salida " << outRate << (wide ? " (S32)" : " (S16)"));
+            CHECK(gAudioThreadAllocs.load() == 0);
+        }
     }
 }
 

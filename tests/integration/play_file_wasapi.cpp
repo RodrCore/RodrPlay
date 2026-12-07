@@ -2,11 +2,12 @@
 // en Windows via el Pipeline real y WasapiOutput. Elige WavDecoder o
 // FFmpegDecoder segun la extension.
 // Uso: play_file_wasapi --list
-//      play_file_wasapi <archivo> [--device N] [--pause | --pause-ms N]   (N de --list: modo exclusivo)
+//      play_file_wasapi <archivo> [--device N] [--container 24|32] [--pause | --pause-ms N]   (N de --list: modo exclusivo)
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -70,6 +71,7 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(totalFrames));
 
     int deviceIndex = -1;
+    std::optional<engine::SampleFormat> container; // --container 24|32: fuerza el ensanche
     bool pauseTest = false;
     int pauseMs = 3000;
     for (int i = 2; i < argc; ++i) {
@@ -79,6 +81,17 @@ int main(int argc, char** argv) {
         if (std::string(argv[i]) == "--pause-ms" && i + 1 < argc) {
             pauseTest = true;
             pauseMs = std::stoi(argv[++i]);
+        }
+        if (std::string(argv[i]) == "--container" && i + 1 < argc) {
+            const std::string value = argv[++i];
+            if (value == "24") {
+                container = engine::SampleFormat::PCM_S24;
+            } else if (value == "32") {
+                container = engine::SampleFormat::PCM_S32;
+            } else {
+                std::fprintf(stderr, "--container espera 24 o 32, no '%s'\n", value.c_str());
+                return 1;
+            }
         }
         if (std::string(argv[i]) == "--device" && i + 1 < argc) {
             const std::string value = argv[++i];
@@ -117,6 +130,10 @@ int main(int argc, char** argv) {
 
         backends::WasapiOutput probe;
         probe.selectDevice(devices[deviceIndex].id);
+        if (container) {
+            output->forceContainer(*container);
+            probe.forceContainer(*container);
+        }
         engine::AudioFormat probeFmt = fmt;
         if (const auto negotiatedRate = probe.negotiateExclusiveRate(fmt)) {
             std::printf("tasa nativa de %d: %u Hz (origen %u Hz, se resamplea con libsoxr)\n",
@@ -138,7 +155,8 @@ int main(int argc, char** argv) {
         const auto status = rodrplay::ui::describeStatus(pipeline.status(), /*hasTrack=*/true);
         std::printf("estado: %s - %s\n", status.headline.c_str(), status.detail.c_str());
     }
-    std::printf("salida real: %u Hz, %s%s\n", outputView->format().sampleRate,
+    std::printf("salida real: %u Hz, contenedor de %d bytes, %s%s\n", outputView->format().sampleRate,
+                static_cast<int>(engine::sampleFormatBytes(outputView->deviceFormat())),
                 outputView->isExclusive() ? "exclusivo" : "compartido",
                 outputView->isMonoUpmixed() ? " (mono duplicado a los 2 canales)" : "");
 
