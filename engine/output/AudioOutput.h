@@ -54,7 +54,14 @@ public:
     // Backends cuyo dispositivo repite su ultimo buffer si nadie lo alimenta
     // (WASAPI exclusivo) entregan la cola pendiente y quedan en silencio;
     // puede bloquear unos cientos de ms. Por defecto no hace nada.
-    virtual void flush() {}
+    // endOfStream: se agoto la pista (no una pausa/seek), asi que no habra
+    // reanudacion inmediata ni hace falta suavizar el corte.
+    virtual void flush(bool endOfStream) { (void)endOfStream; }
+
+    // Primera instruccion del hilo de audio de RealtimePipeline, antes de
+    // cualquier write(): para ajustes por hilo que pueden reservar memoria
+    // (prioridad en tiempo real, inicializar COM). Por defecto nada.
+    virtual void onAudioThreadStart() {}
 
     // Valid after a successful open().
     virtual AudioFormat format() const = 0;

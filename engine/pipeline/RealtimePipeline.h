@@ -36,6 +36,7 @@ private:
     std::vector<std::byte> decodeChunk_;
     std::vector<std::byte> audioChunk_;
     // Resto de decodeChunk_ aun sin escribir al ring (ver decodeLoop).
+    bool audioReachedEnd_ = false; // lo escribe el hilo de audio, se lee tras join()
     std::size_t pendingOffset_ = 0;
     std::size_t pendingBytes_ = 0;
     std::size_t bytesPerFrame_ = 0;

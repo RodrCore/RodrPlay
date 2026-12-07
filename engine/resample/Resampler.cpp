@@ -51,4 +51,14 @@ Resampler::Result Resampler::process(std::span<const std::int16_t> input, std::s
     return result;
 }
 
+std::size_t Resampler::drain(std::span<std::int16_t> output) {
+    if (soxr_ == nullptr || channels_ == 0) {
+        return 0;
+    }
+    std::size_t odone = 0;
+    // in == nullptr: fin de entrada, libsoxr emite lo que le queda.
+    soxr_process(static_cast<soxr_t>(soxr_), nullptr, 0, nullptr, output.data(), output.size() / channels_, &odone);
+    return odone;
+}
+
 } // namespace rodrplay::engine

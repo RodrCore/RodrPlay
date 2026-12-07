@@ -38,3 +38,25 @@ TEST_CASE("Resampler consume un chunk completo con la capacidad de salida docume
     CHECK(result.framesConsumed == framesIn);
     CHECK(result.framesProduced > 0);
 }
+
+TEST_CASE("Resampler::drain devuelve las muestras que el filtro aun retiene") {
+    constexpr unsigned channels = 2;
+    constexpr std::size_t framesIn = 4096;
+    Resampler r(channels, 44100, 48000);
+    REQUIRE(r.valid());
+
+    std::vector<std::int16_t> input(framesIn * channels, 1000);
+    std::vector<std::int16_t> output((framesIn * 48000 / 44100 + framesIn) * channels);
+    const auto processed = r.process(input, output);
+    REQUIRE(processed.framesConsumed == framesIn);
+
+    const std::size_t drained = r.drain(output);
+    CHECK(drained > 0);
+    // Todo lo producido entre process() y drain() cubre ~1.088x la entrada:
+    // sin drain faltaria la latencia del filtro (decenas de frames).
+    const std::size_t total = processed.framesProduced + drained;
+    const std::size_t ideal = framesIn * 48000 / 44100;
+    CHECK(total >= ideal - 2);
+    CHECK(total <= ideal + 2);
+    CHECK(r.drain(output) == 0); // ya vacio
+}

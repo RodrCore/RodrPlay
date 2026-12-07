@@ -41,6 +41,11 @@ public:
     // frames, o process() puede no consumir todo el input en una llamada.
     Result process(std::span<const std::int16_t> input, std::span<std::int16_t> output);
 
+    // Fin de stream: vacia a `output` lo que el filtro aun retiene (del orden
+    // de su latencia). Devuelve los frames escritos; 0 si ya no queda nada.
+    // Llamar una sola vez, tras el ultimo process().
+    std::size_t drain(std::span<std::int16_t> output);
+
 private:
     unsigned channels_ = 0;
     void* soxr_ = nullptr;

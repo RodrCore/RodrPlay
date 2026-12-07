@@ -28,4 +28,9 @@ Resampler::Result Resampler::process(std::span<const std::int16_t> input, std::s
     return Result{};
 }
 
+std::size_t Resampler::drain(std::span<std::int16_t> output) {
+    (void)output;
+    return 0;
+}
+
 } // namespace rodrplay::engine

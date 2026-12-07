@@ -3,8 +3,11 @@
 #include "engine/decoder/Decoder.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
+#include "engine/resample/Resampler.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -91,7 +94,13 @@ public:
         return negotiatedRate_;
     }
 
-    void flush() override { ++flushCount_; }
+    void flush(bool endOfStream) override {
+        ++flushCount_;
+        lastFlushEndOfStream_ = endOfStream;
+    }
+    void onAudioThreadStart() override { ++audioThreadStarts_; }
+    bool lastFlushEndOfStream() const { return lastFlushEndOfStream_; }
+    int audioThreadStarts() const { return audioThreadStarts_; }
     int flushCount() const { return flushCount_; }
 
     bool open(const AudioFormat& fmt, bool exclusiveMode) override {
@@ -128,6 +137,8 @@ private:
     std::vector<std::byte> written_;
     mutable bool negotiateCalled_ = false;
     int flushCount_ = 0;
+    bool lastFlushEndOfStream_ = false;
+    int audioThreadStarts_ = 0;
     int writeDelayMs_ = 0;
 };
 
@@ -219,6 +230,36 @@ TEST_CASE("stop() de un pipeline en marcha llama flush() una vez; sin start() no
     }
 }
 
+TEST_CASE("flush distingue fin de pista de pausa, y onAudioThreadStart corre una vez por start()") {
+    {
+        constexpr std::size_t sourceFrames = 4096;
+        auto output = std::make_unique<RateAwareOutput>(std::nullopt);
+        RateAwareOutput* outputPtr = output.get();
+        RealtimePipeline pipeline;
+        pipeline.configure(std::make_unique<FiniteDecoder>(sourceFrames), std::move(output));
+        pipeline.start();
+        waitUntilFramesPlayed(pipeline, sourceFrames);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50)); // el hilo de audio ve el fin del stream
+        pipeline.stop();
+        CHECK(outputPtr->lastFlushEndOfStream());
+        CHECK(outputPtr->audioThreadStarts() == 1);
+    }
+    {
+        auto output = std::make_unique<RateAwareOutput>(std::nullopt);
+        output->setWriteDelayMs(20);
+        RateAwareOutput* outputPtr = output.get();
+        RealtimePipeline pipeline;
+        pipeline.configure(std::make_unique<FiniteDecoder>(100000), std::move(output));
+        pipeline.start();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        pipeline.stop();
+        CHECK_FALSE(outputPtr->lastFlushEndOfStream());
+        pipeline.start();
+        pipeline.stop();
+        CHECK(outputPtr->audioThreadStarts() == 2);
+    }
+}
+
 TEST_CASE("stop() es inmediato aunque el ring tenga datos pendientes (pausa)") {
     // 100000 frames estereo S16 (~400 KB) llenan el ring (256 KB); con un
     // dispositivo lento, esperar a vaciarlo tardaria mucho mas que un stop().
@@ -273,13 +314,37 @@ TEST_CASE("tasa no nativa resamplea y framesPlayed cuenta frames de la fuente") 
     CHECK(outputPtr->lastOpenFormat().sampleRate == 48000);
     CHECK(pipeline.framesPlayed() == sourceFrames);
 
-    // Prueba que el resampler de verdad transformo la senal, no que la dejo
-    // pasar igual: 44100->48000 debe producir ~1.088x los bytes de origen
-    // (margen +-5% por la latencia del filtro), nunca los 16384 bytes
-    // (4096 frames * 2 canales * 2 bytes) que serian un passthrough.
-    constexpr std::size_t idealBytes = sourceFrames * 2 * 2 * 48000 / 44100;
-    CHECK(outputPtr->writtenBytes() >= idealBytes * 95 / 100);
-    CHECK(outputPtr->writtenBytes() <= idealBytes * 105 / 100);
+    // La salida debe ser exactamente la de un Resampler de referencia con el
+    // mismo calentamiento (2 chunks de silencio), un process() del chunk y el
+    // drain() de fin de stream: prueba que la senal se transformo (no paso
+    // igual) y que no se perdio la cola que retiene el filtro.
+    constexpr std::size_t kChunk = 4096;
+    Resampler reference(2, 44100, 48000);
+    REQUIRE(reference.valid());
+    std::vector<std::int16_t> silence(kChunk * 2, 0);
+    std::vector<std::int16_t> refOut((kChunk * 48000 / 44100 + kChunk) * 2);
+    reference.process(silence, refOut);
+    reference.process(silence, refOut);
+    const auto srcBytes = FiniteDecoder::generate(sourceFrames);
+    std::vector<std::int16_t> src(srcBytes.size() / 2);
+    std::memcpy(src.data(), srcBytes.data(), srcBytes.size());
+    const auto processed = reference.process(src, refOut);
+    std::vector<std::byte> expected(processed.framesProduced * 4);
+    std::memcpy(expected.data(), refOut.data(), expected.size());
+    const std::size_t drained = reference.drain(refOut);
+    REQUIRE(drained > 0);
+    expected.resize(expected.size() + drained * 4);
+    std::memcpy(expected.data() + processed.framesProduced * 4, refOut.data(), drained * 4);
+    // Mismo largo (prueba que el drain() se uso) y mismas muestras salvo el
+    // dither de libsoxr (+-1 LSB, depende del estado interno del PRNG).
+    REQUIRE(outputPtr->writtenBytes() == expected.size());
+    const auto* got16 = reinterpret_cast<const std::int16_t*>(outputPtr->writtenData().data());
+    const auto* exp16 = reinterpret_cast<const std::int16_t*>(expected.data());
+    int maxDiff = 0;
+    for (std::size_t i = 0; i < expected.size() / 2; ++i) {
+        maxDiff = std::max(maxDiff, std::abs(got16[i] - exp16[i]));
+    }
+    CHECK(maxDiff <= 2);
 }
 
 TEST_CASE("formato PCM_F32 no crea resampler aunque haya tasa no nativa") {

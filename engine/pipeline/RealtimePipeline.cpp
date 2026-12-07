@@ -79,6 +79,7 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
 void RealtimePipeline::start() {
     stopRequested_.store(false, std::memory_order_relaxed);
     endOfStream_.store(false, std::memory_order_relaxed);
+    audioReachedEnd_ = false;
     decodeThread_ = std::thread(&RealtimePipeline::decodeLoop, this);
     audioThread_ = std::thread(&RealtimePipeline::audioLoop, this);
     running_.store(true, std::memory_order_relaxed);
@@ -94,7 +95,7 @@ void RealtimePipeline::stop() {
         audioThread_.join();
     }
     if (wasPlaying && output_) {
-        output_->flush(); // ya sin hilo de audio: seguro bloquear aqui
+        output_->flush(audioReachedEnd_); // ya sin hilo de audio: seguro bloquear aqui
     }
     running_.store(false, std::memory_order_relaxed);
 }
@@ -157,6 +158,7 @@ void RealtimePipeline::audioLoop() {
     // Hilo de audio en tiempo real: nada de malloc/mutex/logs/IO de disco
     // aqui. El unico IO es AudioOutput::write(), que cada backend garantiza
     // seguro para tiempo real.
+    output_->onAudioThreadStart(); // p. ej. prioridad MMCSS en Windows, una vez por hilo
     for (;;) {
         // Entre chunks (nunca a mitad de uno): pausar/seek no esperan a que
         // el ring se vacie. Lo que quede en el ring suena al reanudar.
@@ -166,6 +168,28 @@ void RealtimePipeline::audioLoop() {
         const std::size_t bytesRead = ring_->read(std::span<std::byte>(audioChunk_));
         if (bytesRead == 0) {
             if (endOfStream_.load(std::memory_order_acquire) && ring_->availableToRead() == 0) {
+                if (resampler_) {
+                    // Fin de pista: lo que el filtro de libsoxr aun retiene
+                    // (la latencia del filtro) tambien es audio de la pista.
+                    // shortcut: no se midio si el vaciado final de libsoxr
+                    // reserva memoria (si lo hace es una vez, al fin de pista);
+                    // medir con el contador de malloc si molesta.
+                    const std::size_t channels = bytesPerFrame_ / sizeof(std::int16_t);
+                    const auto outSpan = std::span<std::int16_t>(
+                        reinterpret_cast<std::int16_t*>(resampledChunk_.data()),
+                        resampledChunk_.size() / sizeof(std::int16_t));
+                    const std::size_t outBytes = resampler_->drain(outSpan) * channels * sizeof(std::int16_t);
+                    std::size_t sent = 0;
+                    while (sent < outBytes) {
+                        const std::size_t n = output_->write(
+                            std::span<const std::byte>(resampledChunk_).subspan(sent, outBytes - sent));
+                        if (n == 0) {
+                            break;
+                        }
+                        sent += n;
+                    }
+                }
+                audioReachedEnd_ = true;
                 break;
             }
             if (stopRequested_.load(std::memory_order_relaxed)) {
@@ -178,10 +202,8 @@ void RealtimePipeline::audioLoop() {
 
         if (resampler_) {
             // Formato S16 fijo (el unico que produce FFmpegDecoder hoy, ver
-            // CLAUDE.md/stage-3.md). shortcut: el buffer interno del
-            // resampler no se vacia al terminar el stream; las ultimas
-            // muestras bufferizadas por libsoxr (del orden de la latencia
-            // del filtro) se pierden. Mejora pendiente, no bloquea esta pieza.
+            // CLAUDE.md/stage-3.md). Al terminar el stream se vacia el
+            // filtro con drain() (arriba).
             const std::size_t channels = bytesPerFrame_ / sizeof(std::int16_t);
             const std::size_t framesIn = bytesRead / bytesPerFrame_;
             const auto inSpan = std::span<const std::int16_t>(
