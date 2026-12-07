@@ -447,11 +447,15 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
 // flush(), sin reservar memoria (solo llamadas COM).
 bool WasapiOutput::startStream() {
     BYTE* data = nullptr;
-    if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data)) ||
-        FAILED(renderClient_->ReleaseBuffer(bufferFrameCount_, AUDCLNT_BUFFERFLAGS_SILENT))) {
-        return false;
+    const HRESULT getResult = renderClient_->GetBuffer(bufferFrameCount_, &data);
+    if (SUCCEEDED(getResult)) {
+        if (FAILED(renderClient_->ReleaseBuffer(bufferFrameCount_, AUDCLNT_BUFFERFLAGS_SILENT))) {
+            return false;
+        }
+    } else if (getResult != AUDCLNT_E_BUFFER_TOO_LARGE) {
+        return false; // sin Reset tras una pausa, el buffer puede seguir lleno (de silencio)
     }
-    // Un evento senalado antes de la pausa (o del Stop/Reset) no corresponde
+    // Un evento senalado antes de la pausa (o del Stop) no corresponde
     // a este stream: limpiarlo antes de arrancar.
     ResetEvent(static_cast<HANDLE>(event_));
     started_ = SUCCEEDED(audioClient_->Start());
@@ -597,17 +601,21 @@ void WasapiOutput::drain() {
         // El driver exclusivo cicla sus buffers mientras el stream corre: si
         // nadie los alimenta (pausa, seek, fin de pista) repite el ultimo
         // audio (zumbido; verificado en la VM). Se entrega la cola parcial
-        // rellena con silencio, se espera a que suene y se detiene y vacia el
+        // rellena con silencio, se espera a que suene y se detiene el
         // stream; la siguiente write() lo vuelve a arrancar. staging_ queda
         // vacio (sin datos viejos que se mezclen tras un seek).
         if (!started_) {
             return;
         }
-        // El driver exclusivo alterna dos mitades de buffer: tras la cola
-        // se escriben dos buffers de silencio para que ninguna conserve audio
-        // viejo (reanudar reproducia el medio buffer anterior a la pausa:
-        // sonaba entrecortado). Un evento por escritura.
-        for (int pass = 0; pass < 3; ++pass) {
+        // Tras la cola se escribe un buffer de silencio para que el driver
+        // no conserve audio viejo (reanudar reproducia el buffer anterior a
+        // la pausa: sonaba entrecortado). Un evento por escritura. No se
+        // llama a Reset(): en la VM tardaba 220-270 ms y bloqueaba stop();
+        // sin el, lo que queda en el dispositivo es el silencio recien
+        // escrito, y startStream() tolera el buffer ocupado. Medido en la VM:
+        // stop() de ~450 ms a ~130-180 ms (tail + 1 silencio ~ 2 periodos);
+        // verificado al oido con 2 y con 1 silencio, ambos limpios.
+        for (int pass = 0; pass < 2; ++pass) {
             if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
                 break;
             }
@@ -624,7 +632,6 @@ void WasapiOutput::drain() {
             renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
         }
         audioClient_->Stop();
-        audioClient_->Reset();
         started_ = false;
         stagedBytes_ = 0;
     } else {
