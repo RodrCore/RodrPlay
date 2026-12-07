@@ -16,4 +16,8 @@ target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)
 target_compile_definitions(engine_tests PRIVATE
     RODRPLAY_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    rodrplay_copy_windows_dlls(engine_tests)
+endif()
+
 add_test(NAME engine_tests COMMAND engine_tests)

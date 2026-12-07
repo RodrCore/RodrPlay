@@ -17,6 +17,7 @@
 #include <avrt.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 #include "engine/format/AudioFormat.h"
@@ -57,12 +58,10 @@ void ensureComOnThisThread() {
 
 // MMCSS "Pro Audio": el planificador de Windows trata al hilo de audio como
 // de baja latencia (sin esto, un hilo normal llegaba tarde a buffers de
-// ~10 ms en la VM de pruebas). Se pide en la primera write() del hilo y se
-// revierte al salir ese hilo (RealtimePipeline crea uno nuevo en cada
-// start(): reanudar o hacer seek lo repite). shortcut: AvSetMmThreadCharacteristics corre en el
-// primer write() del hilo de audio (puede asignar una vez); lo correcto es
-// pedirlo al arrancar el hilo, pero RealtimePipeline no da hook para eso.
-// Si falla (handle 0), el audio sigue con prioridad normal.
+// ~10 ms en la VM de pruebas). Se pide en onAudioThreadStart(), al arrancar
+// el hilo de audio y antes de su bucle de tiempo real, y se revierte al salir
+// ese hilo (RealtimePipeline crea uno nuevo en cada start()). Si falla
+// (handle 0), el audio sigue con prioridad normal.
 struct MmcssGuard {
     HANDLE handle = nullptr;
     MmcssGuard() {
@@ -138,6 +137,31 @@ namespace {
 constexpr REFERENCE_TIME kSharedBufferDuration = 200 * 10'000; // 200 ms, unidades de 100ns
 constexpr DWORD kEventTimeoutMs = 1000;
 constexpr REFERENCE_TIME kPreferredExclusivePeriod = 50 * 10'000; // 50 ms
+constexpr unsigned kFadeMs = 5; // rampa al pausar/reanudar en exclusivo
+
+// Rampa lineal sobre `frames` frames intercalados (S16 o F32): fadeIn sube
+// de 0 a 1, si no baja de 1 a 0. Solo toca el borde de una pausa/reanudacion,
+// nunca el audio en reproduccion continua (eso romperia el bit-perfect).
+void applyRamp(std::byte* data, std::size_t frames, unsigned channels, SampleFormat format, bool fadeIn) {
+    for (std::size_t i = 0; i < frames; ++i) {
+        const float gain = fadeIn ? static_cast<float>(i) / static_cast<float>(frames)
+                                  : 1.0f - static_cast<float>(i + 1) / static_cast<float>(frames);
+        for (unsigned c = 0; c < channels; ++c) {
+            const std::size_t index = i * channels + c;
+            if (format == SampleFormat::PCM_S16) {
+                std::int16_t sample;
+                std::memcpy(&sample, data + index * sizeof(sample), sizeof(sample));
+                sample = static_cast<std::int16_t>(static_cast<float>(sample) * gain);
+                std::memcpy(data + index * sizeof(sample), &sample, sizeof(sample));
+            } else if (format == SampleFormat::PCM_F32) {
+                float sample;
+                std::memcpy(&sample, data + index * sizeof(sample), sizeof(sample));
+                sample *= gain;
+                std::memcpy(data + index * sizeof(sample), &sample, sizeof(sample));
+            }
+        }
+    }
+}
 
 std::string wideToUtf8(const wchar_t* w) {
     const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
@@ -286,6 +310,8 @@ bool WasapiOutput::open(const AudioFormat& fmt, bool exclusiveMode) {
     format_ = fmt;
     exclusive_ = exclusiveMode;
     lateBuffers_.store(0, std::memory_order_relaxed);
+    invalidated_ = false;
+    fadeInPending_ = false;
     const bool ok = exclusiveMode ? openExclusive(fmt) : openShared(fmt);
     if (!ok) {
         releaseAll();
@@ -416,14 +442,18 @@ bool WasapiOutput::openExclusive(const AudioFormat& fmt) {
 }
 
 // Exclusivo: el motor pide el buffer lleno antes de Start(); se llena con
-// silencio. Corre en la primera write() tras open() o flush(), sin reservar
-// memoria (solo dos llamadas COM).
+// silencio (arrancar directo con audio real sono cortado al iniciar,
+// verificado al oido en la VM). Corre en la primera write() tras open() o
+// flush(), sin reservar memoria (solo llamadas COM).
 bool WasapiOutput::startStream() {
     BYTE* data = nullptr;
     if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data)) ||
         FAILED(renderClient_->ReleaseBuffer(bufferFrameCount_, AUDCLNT_BUFFERFLAGS_SILENT))) {
         return false;
     }
+    // Un evento senalado antes de la pausa (o del Stop/Reset) no corresponde
+    // a este stream: limpiarlo antes de arrancar.
+    ResetEvent(static_cast<HANDLE>(event_));
     started_ = SUCCEEDED(audioClient_->Start());
     return started_;
 }
@@ -433,7 +463,6 @@ std::size_t WasapiOutput::write(std::span<const std::byte> frames) {
         return 0;
     }
     ensureComOnThisThread();
-    ensureMmcssOnThisThread();
     return exclusive_ ? writeExclusive(frames) : writeShared(frames);
 }
 
@@ -448,7 +477,9 @@ std::size_t WasapiOutput::writeShared(std::span<const std::byte> frames) {
     // motor y, si esta lleno, se espera el evento del motor (no un sleep).
     UINT32 padding = 0;
     while (true) {
-        if (FAILED(audioClient_->GetCurrentPadding(&padding))) {
+        const HRESULT paddingResult = audioClient_->GetCurrentPadding(&padding);
+        if (FAILED(paddingResult)) {
+            invalidated_ = invalidated_ || paddingResult == AUDCLNT_E_DEVICE_INVALIDATED;
             return 0;
         }
         if (bufferFrameCount_ > padding) {
@@ -476,6 +507,13 @@ std::size_t WasapiOutput::writeShared(std::span<const std::byte> frames) {
 }
 
 std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
+    if (invalidated_) {
+        // Dispositivo desconectado: no esperar el evento (nunca llegara).
+        // shortcut: RealtimePipeline todavia no recibe este error; sigue
+        // leyendo el ring y descartando. Pendiente con la deteccion de DAC.
+        Sleep(20);
+        return 0;
+    }
     if (!started_ && !startStream()) {
         return 0;
     }
@@ -500,9 +538,25 @@ std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
             return consumed - n;
         }
         BYTE* data = nullptr;
-        if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
+        HRESULT bufferResult = renderClient_->GetBuffer(bufferFrameCount_, &data);
+        // Un evento viejo (de antes de una pausa) puede llegar con el buffer
+        // aun ocupado: se espera el siguiente en vez de descartar el tramo
+        // (descartarlo sonaba entrecortado al reanudar).
+        for (int retry = 0; bufferResult == AUDCLNT_E_BUFFER_TOO_LARGE && retry < 3; ++retry) {
+            if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
+                break;
+            }
+            bufferResult = renderClient_->GetBuffer(bufferFrameCount_, &data);
+        }
+        if (FAILED(bufferResult)) {
+            invalidated_ = invalidated_ || bufferResult == AUDCLNT_E_DEVICE_INVALIDATED;
             stagedBytes_ -= n;
             return consumed - n;
+        }
+        if (fadeInPending_) {
+            fadeInPending_ = false;
+            applyRamp(staging_.data(), std::min<std::size_t>(fadeFrames(), bufferFrameCount_), format_.channels,
+                      format_.sampleFormat, /*fadeIn=*/true);
         }
         std::memcpy(data, staging_.data(), staging_.size());
         renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
@@ -536,8 +590,8 @@ void WasapiOutput::releaseAll() {
 // Corre en el hilo de control (open/close/flush), nunca en el de audio:
 // bloquea hasta ~3 periodos.
 void WasapiOutput::drain() {
-    if (renderClient_ == nullptr) {
-        return;
+    if (renderClient_ == nullptr || invalidated_) {
+        return; // sin dispositivo no hay nada que esperar
     }
     if (exclusive_) {
         // El driver exclusivo cicla sus buffers mientras el stream corre: si
@@ -549,17 +603,25 @@ void WasapiOutput::drain() {
         if (!started_) {
             return;
         }
-        if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) == WAIT_OBJECT_0) {
-            std::memset(staging_.data() + stagedBytes_, 0, staging_.size() - stagedBytes_);
-            BYTE* data = nullptr;
-            if (SUCCEEDED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
-                std::memcpy(data, staging_.data(), staging_.size());
-                renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
-                // Dos eventos: el buffer de cola empieza y termina de sonar.
-                for (int i = 0; i < 2; ++i) {
-                    WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs);
-                }
+        // El driver exclusivo alterna dos mitades de buffer: tras la cola
+        // se escriben dos buffers de silencio para que ninguna conserve audio
+        // viejo (reanudar reproducia el medio buffer anterior a la pausa:
+        // sonaba entrecortado). Un evento por escritura.
+        for (int pass = 0; pass < 3; ++pass) {
+            if (WaitForSingleObject(static_cast<HANDLE>(event_), kEventTimeoutMs) != WAIT_OBJECT_0) {
+                break;
             }
+            if (pass > 0) {
+                std::memset(staging_.data(), 0, staging_.size());
+            } else {
+                std::memset(staging_.data() + stagedBytes_, 0, staging_.size() - stagedBytes_);
+            }
+            BYTE* data = nullptr;
+            if (FAILED(renderClient_->GetBuffer(bufferFrameCount_, &data))) {
+                break;
+            }
+            std::memcpy(data, staging_.data(), staging_.size());
+            renderClient_->ReleaseBuffer(bufferFrameCount_, 0);
         }
         audioClient_->Stop();
         audioClient_->Reset();
@@ -577,11 +639,32 @@ void WasapiOutput::drain() {
     }
 }
 
-void WasapiOutput::flush() {
-    if (audioClient_ != nullptr) {
-        ensureComOnThisThread();
-        drain();
+std::size_t WasapiOutput::fadeFrames() const {
+    return static_cast<std::size_t>(format_.sampleRate) * kFadeMs / 1000;
+}
+
+void WasapiOutput::onAudioThreadStart() {
+    ensureComOnThisThread();
+    ensureMmcssOnThisThread();
+}
+
+void WasapiOutput::flush(bool endOfStream) {
+    if (audioClient_ == nullptr) {
+        return;
     }
+    ensureComOnThisThread();
+    if (exclusive_ && started_ && !endOfStream) {
+        // Pausa o seek: la cola parcial baja a 0 en vez de cortarse en seco
+        // (chasquido, confirmado al oido en la VM), y la siguiente
+        // reanudacion sube desde 0. Fin de pista: el audio termina como esta.
+        const std::size_t bytesPerFrame = engine::sampleFormatBytes(format_.sampleFormat) * format_.channels;
+        const std::size_t stagedFrames = stagedBytes_ / bytesPerFrame;
+        const std::size_t rampFrames = std::min(stagedFrames, fadeFrames());
+        applyRamp(staging_.data() + (stagedFrames - rampFrames) * bytesPerFrame, rampFrames, format_.channels,
+                  format_.sampleFormat, /*fadeIn=*/false);
+        fadeInPending_ = true;
+    }
+    drain();
 }
 
 void WasapiOutput::close() {

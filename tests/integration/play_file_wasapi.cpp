@@ -2,7 +2,7 @@
 // en Windows via el Pipeline real y WasapiOutput. Elige WavDecoder o
 // FFmpegDecoder segun la extension.
 // Uso: play_file_wasapi --list
-//      play_file_wasapi <archivo> [--device N] [--pause]   (N de --list: modo exclusivo)
+//      play_file_wasapi <archivo> [--device N] [--pause | --pause-ms N]   (N de --list: modo exclusivo)
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -67,12 +67,22 @@ int main(int argc, char** argv) {
 
     int deviceIndex = -1;
     bool pauseTest = false;
+    int pauseMs = 3000;
     for (int i = 2; i < argc; ++i) {
         if (std::string(argv[i]) == "--pause") {
             pauseTest = true;
         }
+        if (std::string(argv[i]) == "--pause-ms" && i + 1 < argc) {
+            pauseTest = true;
+            pauseMs = std::stoi(argv[++i]);
+        }
         if (std::string(argv[i]) == "--device" && i + 1 < argc) {
-            deviceIndex = std::stoi(argv[++i]);
+            const std::string value = argv[++i];
+            if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos) {
+                std::fprintf(stderr, "--device espera un numero de --list, no '%s'\n", value.c_str());
+                return 1;
+            }
+            deviceIndex = std::stoi(value);
         }
     }
 
@@ -127,8 +137,8 @@ int main(int argc, char** argv) {
         pipeline.stop();
         std::printf("stop() tardo %lld ms\n", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                     std::chrono::steady_clock::now() - t0).count()));
-        std::printf("pausa de 3 s...\n");
-        std::this_thread::sleep_for(std::chrono::seconds(3));
+        std::printf("pausa de %d ms...\n", pauseMs);
+        std::this_thread::sleep_for(std::chrono::milliseconds(pauseMs));
         pipeline.start();
     }
     waitUntilDelivered();
