@@ -11,6 +11,7 @@
 #include "backends/wasapi/WasapiOutput.h"
 // Tambien dentro de INITGUID: PKEY_Device_FriendlyName debe quedar definida
 // aqui, no solo declarada extern (mismo motivo que arriba).
+#include <devicetopology.h>
 #include <functiondiscoverykeys_devpkey.h>
 #undef INITGUID
 
@@ -196,6 +197,46 @@ void applyRamp(std::byte* data, std::size_t frames, unsigned channels, SampleFor
     }
 }
 
+// PKEY_AudioEndpoint_FormFactor, con su valor literal: no todas las
+// distribuciones de MinGW-w64 lo declaran (mismo motivo que los GUID de
+// subformato mas arriba).
+constexpr PROPERTYKEY kPkeyEndpointFormFactor = {
+    {0x1da5d803, 0xd492, 0x4edd, {0x8e, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 0};
+
+// Identificador del dispositivo fisico detras del endpoint (p. ej.
+// "{2}.USB\\VID_046D&PID_0ABA&MI_00\\..."): el endpoint en si solo dice
+// "MMDEVAPI", el bus esta en el nodo al que se conecta su primer conector.
+std::wstring connectedDeviceId(IMMDevice* device) {
+    IDeviceTopology* topology = nullptr;
+    if (FAILED(device->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr,
+                                reinterpret_cast<void**>(&topology)))) {
+        return {};
+    }
+    std::wstring result;
+    IConnector* connector = nullptr;
+    if (SUCCEEDED(topology->GetConnector(0, &connector))) {
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(connector->GetDeviceIdConnectedTo(&id)) && id != nullptr) {
+            result = id;
+            CoTaskMemFree(id);
+        }
+        connector->Release();
+    }
+    topology->Release();
+    return result;
+}
+
+// Los identificadores de dispositivo de Windows son ASCII; lo que no lo sea
+// se sustituye por '?' (solo se buscan fragmentos como "usb#" o "hdaudio").
+engine::DeviceKind classifyDevice(const std::wstring& connectedTo, unsigned formFactor) {
+    std::string narrow;
+    narrow.reserve(connectedTo.size());
+    for (const wchar_t c : connectedTo) {
+        narrow.push_back(c < 128 ? static_cast<char>(c) : '?');
+    }
+    return engine::classifyDeviceId(narrow, formFactor);
+}
+
 std::string wideToUtf8(const wchar_t* w) {
     const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
     if (n <= 1) {
@@ -225,6 +266,18 @@ std::vector<WasapiDeviceInfo> listWasapiPlaybackDevices() {
     if (enumerator == nullptr) {
         return result;
     }
+    std::wstring defaultId;
+    {
+        IMMDevice* defaultDevice = nullptr;
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, &defaultDevice))) {
+            if (SUCCEEDED(defaultDevice->GetId(&id))) {
+                defaultId = id;
+                CoTaskMemFree(id);
+            }
+            defaultDevice->Release();
+        }
+    }
     IMMDeviceCollection* collection = nullptr;
     if (SUCCEEDED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection))) {
         UINT count = 0;
@@ -249,9 +302,19 @@ std::vector<WasapiDeviceInfo> listWasapiPlaybackDevices() {
                     info.name = wideToUtf8(name.pwszVal);
                 }
                 PropVariantClear(&name);
+                PROPVARIANT formFactor;
+                PropVariantInit(&formFactor);
+                unsigned formFactorValue = 0;
+                if (SUCCEEDED(props->GetValue(kPkeyEndpointFormFactor, &formFactor)) && formFactor.vt == VT_UI4) {
+                    formFactorValue = formFactor.ulVal;
+                }
+                PropVariantClear(&formFactor);
                 props->Release();
+                info.connectedTo = connectedDeviceId(device);
+                info.kind = classifyDevice(info.connectedTo, formFactorValue);
             }
             device->Release();
+            info.isSystemDefault = !info.id.empty() && info.id == defaultId;
             if (!info.id.empty()) {
                 result.push_back(std::move(info));
             }
@@ -260,6 +323,20 @@ std::vector<WasapiDeviceInfo> listWasapiPlaybackDevices() {
     }
     enumerator->Release();
     return result;
+}
+
+std::optional<WasapiDeviceInfo> pickPreferredWasapiDevice() {
+    auto devices = listWasapiPlaybackDevices();
+    std::vector<engine::DeviceCandidate> candidates;
+    candidates.reserve(devices.size());
+    for (const auto& device : devices) {
+        candidates.push_back({device.kind, device.isSystemDefault});
+    }
+    const auto picked = engine::pickExternalDac(candidates);
+    if (!picked) {
+        return std::nullopt;
+    }
+    return std::move(devices[*picked]);
 }
 
 WasapiOutput::~WasapiOutput() {

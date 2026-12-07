@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "engine/output/AudioOutput.h"
+#include "engine/output/DeviceRanking.h"
 
 namespace rodrplay::backends {
 
@@ -20,10 +21,20 @@ namespace rodrplay::backends {
 struct WasapiDeviceInfo {
     std::wstring id;
     std::string name;
+    engine::DeviceKind kind = engine::DeviceKind::Unknown;
+    bool isSystemDefault = false;
+    // Dispositivo fisico detras del endpoint ("{2}.USB\\VID_..."), para
+    // diagnostico; vacio si Windows no lo informa.
+    std::wstring connectedTo;
 };
 
 // Enumera los dispositivos de reproduccion activos. Vacio si no hay ninguno.
 std::vector<WasapiDeviceInfo> listWasapiPlaybackDevices();
+
+// Detecta un DAC/dispositivo de audio USB conectado y lo devuelve para
+// selectDevice() (ver engine::pickExternalDac para el criterio). std::nullopt
+// si no hay ninguno: el caller sigue con la salida por defecto, sin exclusivo.
+std::optional<WasapiDeviceInfo> pickPreferredWasapiDevice();
 
 // Backend de salida con WASAPI (Windows). Modo compartido (Etapa 2b) y modo
 // exclusivo (Etapa 3, sin mezclador ni conversion de Windows), ambos con

@@ -39,8 +39,11 @@ std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path) {
 int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "--list") {
         const auto devices = backends::listWasapiPlaybackDevices();
+        const char* kindNames[] = {"desconocido", "integrado", "USB", "digital", "bluetooth"};
         for (std::size_t i = 0; i < devices.size(); ++i) {
-            std::printf("%zu  %s\n", i, devices[i].name.c_str());
+            std::printf("%zu  %s  [%s%s]\n", i, devices[i].name.c_str(), kindNames[static_cast<int>(devices[i].kind)],
+                        devices[i].isSystemDefault ? ", predeterminado" : "");
+            std::wprintf(L"     conectado a: %ls\n", devices[i].connectedTo.c_str());
         }
         return 0;
     }
@@ -84,6 +87,22 @@ int main(int argc, char** argv) {
                 return 1;
             }
             deviceIndex = std::stoi(value);
+        }
+    }
+
+    // Sin --device: deteccion automatica de un DAC USB (se prefiere a la salida
+    // integrada); sin DAC, salida por defecto en modo compartido.
+    if (deviceIndex < 0) {
+        if (const auto preferred = backends::pickPreferredWasapiDevice()) {
+            const auto devices = backends::listWasapiPlaybackDevices();
+            for (std::size_t i = 0; i < devices.size(); ++i) {
+                if (devices[i].id == preferred->id) {
+                    deviceIndex = static_cast<int>(i);
+                }
+            }
+            std::printf("DAC USB detectado: %s -> exclusivo automatico\n", preferred->name.c_str());
+        } else {
+            std::printf("sin DAC USB: salida por defecto (compartido)\n");
         }
     }
 
