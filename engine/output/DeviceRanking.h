@@ -1,8 +1,8 @@
 #pragma once
 
-#include <cstddef>
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <string>
@@ -22,7 +22,10 @@ enum class DeviceKind {
 // Clasifica un dispositivo a partir del identificador del dispositivo fisico
 // al que se conecta su salida (cadena que informa el sistema, p. ej. en
 // Windows "{2}.\\?\\usb#vid_046d&pid_0aba&mi_00#..." para USB o
-// "{2}.\\?\\hdaudio#func_01&ven_8384..." para la tarjeta integrada) y del
+// "{2}.\\?\\hdaudio#func_01&ven_8384..." para la tarjeta integrada; en Linux
+// la ruta de sysfs de la tarjeta, p. ej. ".../0000:00:14.0/usb3/3-3/3-3:1.0/
+// sound/card1" para USB o ".../0000:00:1f.3/skl_hda_dsp_generic/sound/card0"
+// para la integrada) y del
 // factor de forma del endpoint (EndpointFormFactor de Windows: 8 = S/PDIF,
 // 9 = pantalla digital HDMI/DP; 0 si no se conoce). Sin distinguir mayusculas.
 // Una cadena vacia = el sistema no informo nada: Unknown.
@@ -30,8 +33,20 @@ inline DeviceKind classifyDeviceId(std::string connectedTo, unsigned formFactor)
     std::transform(connectedTo.begin(), connectedTo.end(), connectedTo.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     const auto has = [&](const char* part) { return connectedTo.find(part) != std::string::npos; };
-    if (has("usb#") || has("usb\\")) {
-        return DeviceKind::ExternalUsb; // gana a cualquier factor de forma (un DAC USB puede tener salida digital)
+    // Linux: el bus es un componente "usbN" de la ruta de sysfs.
+    const bool sysfsUsb = [&] {
+        for (std::size_t pos = connectedTo.find("/usb"); pos != std::string::npos;
+             pos = connectedTo.find("/usb", pos + 1)) {
+            if (pos + 4 < connectedTo.size() &&
+                std::isdigit(static_cast<unsigned char>(connectedTo[pos + 4]))) {
+                return true;
+            }
+        }
+        return false;
+    }();
+    if (sysfsUsb || has("usb#") || has("usb\\")) {
+        return DeviceKind::ExternalUsb; // gana a cualquier factor de forma (un DAC USB puede tener
+                                        // salida digital)
     }
     if (has("bthenum") || has("bth#") || has("bluetooth")) {
         return DeviceKind::Bluetooth;

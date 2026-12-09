@@ -157,44 +157,13 @@ struct ExclusiveLayout {
     SampleFormat deviceFormat = SampleFormat::PCM_S16; // contenedor con el que se abre el dispositivo
 };
 
-struct Container {
-    SampleFormat format;
-    std::uint8_t validBits;
-};
-
-// Contenedores sin perdida para `fmt`, del exacto a los mas anchos. Devuelve cuantos.
-std::size_t losslessContainers(const AudioFormat& fmt, Container (&out)[4]) {
-    std::size_t n = 0;
-    out[n++] = {fmt.sampleFormat, fmt.validBits};
-    switch (fmt.sampleFormat) {
-    case SampleFormat::PCM_S16:
-        out[n++] = {SampleFormat::PCM_S24, 24};
-        out[n++] = {SampleFormat::PCM_S32, 24};
-        out[n++] = {SampleFormat::PCM_S32, 32};
-        break;
-    case SampleFormat::PCM_S24:
-        out[n++] = {SampleFormat::PCM_S32, 24};
-        out[n++] = {SampleFormat::PCM_S32, 32};
-        break;
-    case SampleFormat::PCM_S32:
-        if (fmt.validBits != 0 && fmt.validBits <= 24) {
-            out[n++] = {SampleFormat::PCM_S24, 24};
-            out[n++] = {SampleFormat::PCM_S32, 32};
-        }
-        break;
-    default:
-        break; // F32 (y lo no mapeado): solo el formato exacto
-    }
-    return n;
-}
-
 // `onlyContainer` (diagnostico, ver WasapiOutput::forceContainer) descarta los
 // contenedores distintos: permite probar el ensanche en un dispositivo que
 // acepta el formato exacto.
 std::optional<ExclusiveLayout> pickExclusiveLayout(IAudioClient* client, const AudioFormat& fmt,
                                                    std::optional<SampleFormat> onlyContainer = std::nullopt) {
-    Container containers[4];
-    const std::size_t count = losslessContainers(fmt, containers);
+    engine::Container containers[4];
+    const std::size_t count = engine::losslessContainers(fmt, containers);
     ExclusiveLayout layout{};
     // Canales nativos primero (cualquier contenedor), duplicar mono despues.
     for (const bool upmix : {false, true}) {

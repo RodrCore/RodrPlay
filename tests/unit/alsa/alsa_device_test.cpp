@@ -1,6 +1,9 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
+#include <algorithm>
+#include <cerrno>
+
 #include "backends/alsa/AlsaOutput.h"
 
 #include "engine/format/AudioFormat.h"
@@ -31,10 +34,56 @@ TEST_CASE("open exclusivo con tarjeta/dispositivo inexistente falla limpio") {
     out.close(); // no debe crashear aunque open() haya fallado
 }
 
-TEST_CASE("open exclusivo con formato no mapeado falla limpio") {
+TEST_CASE("open exclusivo con formato no mapeado (DSD) falla limpio") {
     AlsaOutput out;
-    const AudioFormat fmt{44100, 2, SampleFormat::PCM_S24};
+    out.selectDevice(0, 0);
+    const AudioFormat fmt{44100, 2, SampleFormat::DSD};
     CHECK_FALSE(out.open(fmt, /*exclusiveMode=*/true));
+    CHECK_FALSE(out.supportsHighBitDepth(fmt));
+}
+
+TEST_CASE("classifyAlsaDevice: USB por la ruta de sysfs, digital por el nombre del PCM") {
+    using rodrplay::engine::DeviceKind;
+    const std::string usb = "/sys/devices/pci0000:00/0000:00:14.0/usb3/3-3/3-3:1.0/sound/card1";
+    const std::string hda = "/sys/devices/pci0000:00/0000:00:1f.3/skl_hda_dsp_generic/sound/card0";
+    CHECK(classifyAlsaDevice(usb, "USB Audio") == DeviceKind::ExternalUsb);
+    CHECK(classifyAlsaDevice(hda, "HDA Analog") == DeviceKind::Builtin);
+    CHECK(classifyAlsaDevice(hda, "HDMI1 Mi Monitor") == DeviceKind::Digital);
+    CHECK(classifyAlsaDevice(hda, "DisplayPort 0") == DeviceKind::Digital);
+    CHECK(classifyAlsaDevice(hda, "IEC958 Digital") == DeviceKind::Digital);
+    CHECK(classifyAlsaDevice(usb, "USB Audio HDMI") == DeviceKind::ExternalUsb); // el bus gana
+    CHECK(classifyAlsaDevice("", "") == DeviceKind::Unknown);
+}
+
+TEST_CASE("isAlsaDeviceGone: solo -ENODEV y -ESHUTDOWN (no el underrun ni otros errores)") {
+    CHECK(isAlsaDeviceGone(-ENODEV));
+    CHECK(isAlsaDeviceGone(-ESHUTDOWN));
+    CHECK_FALSE(isAlsaDeviceGone(-EPIPE));
+    CHECK_FALSE(isAlsaDeviceGone(-EAGAIN));
+    CHECK_FALSE(isAlsaDeviceGone(0));
+}
+
+TEST_CASE("pickPreferredAlsaDevice solo elige dispositivos USB de la enumeracion real") {
+    const auto picked = pickPreferredAlsaDevice();
+    const auto devices = listAlsaPlaybackDevices();
+    const bool anyUsb = std::any_of(devices.begin(), devices.end(), [](const AlsaDeviceInfo& d) {
+        return d.kind == rodrplay::engine::DeviceKind::ExternalUsb;
+    });
+    CHECK(picked.has_value() == anyUsb);
+    if (picked) {
+        CHECK(picked->kind == rodrplay::engine::DeviceKind::ExternalUsb);
+    }
+}
+
+TEST_CASE(
+    "supportsHighBitDepth: sin tarjeta elegida solo hay compartido (si); con una inexistente, no") {
+    AudioFormat wide{48000, 2, SampleFormat::PCM_S32};
+    wide.validBits = 24;
+    AlsaOutput shared;
+    CHECK(shared.supportsHighBitDepth(wide));
+    AlsaOutput missing;
+    missing.selectDevice(9999, 9999);
+    CHECK_FALSE(missing.supportsHighBitDepth(wide));
 }
 
 TEST_CASE("queryCapabilities.supportsExclusiveMode coincide con la enumeracion real") {

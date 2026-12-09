@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <span>
 
@@ -24,7 +25,8 @@ constexpr bool isLosslessConversion(SampleFormat from, unsigned fromValidBits, S
         return true;
     }
     const auto isInt = [](SampleFormat f) {
-        return f == SampleFormat::PCM_S16 || f == SampleFormat::PCM_S24 || f == SampleFormat::PCM_S32;
+        return f == SampleFormat::PCM_S16 || f == SampleFormat::PCM_S24 ||
+               f == SampleFormat::PCM_S32;
     };
     if (!isInt(from) || !isInt(to)) {
         return false;
@@ -33,8 +35,44 @@ constexpr bool isLosslessConversion(SampleFormat from, unsigned fromValidBits, S
         return true;
     }
     // Reducir contenedor solo si los bits utiles caben (S32 con <= 24 validos -> S24).
-    const unsigned valid = fromValidBits == 0 ? static_cast<unsigned>(sampleFormatBytes(from) * 8) : fromValidBits;
+    const unsigned valid =
+        fromValidBits == 0 ? static_cast<unsigned>(sampleFormatBytes(from) * 8) : fromValidBits;
     return valid <= sampleFormatBytes(to) * 8;
+}
+
+// Contenedor PCM entero con sus bits utiles (justificados a la izquierda).
+struct Container {
+    SampleFormat format;
+    std::uint8_t validBits; // 0 = todo el contenedor
+};
+
+// Contenedores en los que se puede entregar `fmt` sin perder bits, del exacto
+// (siempre el primero) a los mas anchos; devuelve cuantos escribio en `out`.
+// El orden es el de preferencia de los backends al abrir un dispositivo
+// exclusivo que no acepta el formato exacto. Float y lo no entero: solo el exacto.
+inline std::size_t losslessContainers(const AudioFormat& fmt, Container (&out)[4]) {
+    std::size_t n = 0;
+    out[n++] = {fmt.sampleFormat, fmt.validBits};
+    switch (fmt.sampleFormat) {
+    case SampleFormat::PCM_S16:
+        out[n++] = {SampleFormat::PCM_S24, 24};
+        out[n++] = {SampleFormat::PCM_S32, 24};
+        out[n++] = {SampleFormat::PCM_S32, 32};
+        break;
+    case SampleFormat::PCM_S24:
+        out[n++] = {SampleFormat::PCM_S32, 24};
+        out[n++] = {SampleFormat::PCM_S32, 32};
+        break;
+    case SampleFormat::PCM_S32:
+        if (fmt.validBits != 0 && fmt.validBits <= 24) {
+            out[n++] = {SampleFormat::PCM_S24, 24};
+            out[n++] = {SampleFormat::PCM_S32, 32};
+        }
+        break;
+    default:
+        break;
+    }
+    return n;
 }
 
 // Convierte `in` (muestras de `from`) a `out` (muestras de `to`). Con
@@ -43,8 +81,8 @@ constexpr bool isLosslessConversion(SampleFormat from, unsigned fromValidBits, S
 // escribir nada, si la conversion no es sin perdida para formatos con todo el
 // contenedor util (ver isLosslessConversion; S32 -> S24 se acepta aqui y es
 // responsabilidad del caller haber comprobado los bits validos).
-inline bool convertPcm(std::span<const std::byte> in, SampleFormat from, std::span<std::byte> out, SampleFormat to,
-                       bool duplicateToStereo) {
+inline bool convertPcm(std::span<const std::byte> in, SampleFormat from, std::span<std::byte> out,
+                       SampleFormat to, bool duplicateToStereo) {
     const std::size_t fromBytes = sampleFormatBytes(from);
     const std::size_t toBytes = sampleFormatBytes(to);
     const bool narrowing32to24 = from == SampleFormat::PCM_S32 && to == SampleFormat::PCM_S24;
@@ -59,7 +97,8 @@ inline bool convertPcm(std::span<const std::byte> in, SampleFormat from, std::sp
             std::memset(dst, 0, toBytes - fromBytes);
             std::memcpy(dst + (toBytes - fromBytes), src, fromBytes);
         } else {
-            std::memcpy(dst, src + (fromBytes - toBytes), toBytes); // S32 -> S24: se descarta el byte bajo
+            std::memcpy(dst, src + (fromBytes - toBytes),
+                        toBytes); // S32 -> S24: se descarta el byte bajo
         }
         if (duplicateToStereo) {
             std::memcpy(dst + toBytes, dst, toBytes);
