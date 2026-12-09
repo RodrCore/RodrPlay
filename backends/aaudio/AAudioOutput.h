@@ -61,6 +61,11 @@ private:
     // Layout (contenedor/canales) con el que el DAC abre `format` en bit-perfect.
     std::optional<engine::OutputLayout> pickBitPerfectLayout(const engine::AudioFormat& format) const;
     std::size_t writeConverted(std::span<const std::byte> frames);
+    // Marca lost_ si un write que no avanzo (<= 0) se debe a que el sistema
+    // desconecto el stream. Con un DAC USB desenchufado, write() no devuelve
+    // siempre AAUDIO_ERROR_DISCONNECTED (se vio un cuelgue en un POCO X6 Pro,
+    // Android 16): el estado del stream es la fuente fiable.
+    void noteWriteResult(aaudio_result_t result);
 
     AAudioStream* stream_ = nullptr;
     engine::AudioFormat format_{}; // formato de la FUENTE (con la tasa real en compartido)

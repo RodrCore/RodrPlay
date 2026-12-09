@@ -239,11 +239,16 @@ std::size_t AAudioOutput::write(std::span<const std::byte> frames) {
     const std::int32_t numFrames = static_cast<std::int32_t>(frames.size() / bytesPerFrame);
     const std::int64_t timeoutNanos = 100'000'000; // 100 ms
     const aaudio_result_t result = AAudioStream_write(stream_, frames.data(), numFrames, timeoutNanos);
-    if (result < 0) {
-        lost_ = lost_ || result == AAUDIO_ERROR_DISCONNECTED;
+    if (result <= 0) {
+        noteWriteResult(result);
         return 0;
     }
     return static_cast<std::size_t>(result) * bytesPerFrame;
+}
+
+void AAudioOutput::noteWriteResult(aaudio_result_t result) {
+    lost_ = lost_ || result == AAUDIO_ERROR_DISCONNECTED ||
+            AAudioStream_getState(stream_) == AAUDIO_STREAM_STATE_DISCONNECTED;
 }
 
 std::size_t AAudioOutput::writeConverted(std::span<const std::byte> frames) {
@@ -269,8 +274,8 @@ std::size_t AAudioOutput::writeConverted(std::span<const std::byte> frames) {
         }
         const aaudio_result_t written =
             AAudioStream_write(stream_, staging_.data(), static_cast<std::int32_t>(chunkFrames), timeoutNanos);
-        if (written < 0) {
-            lost_ = lost_ || written == AAUDIO_ERROR_DISCONNECTED;
+        if (written <= 0) {
+            noteWriteResult(written);
             return consumed;
         }
         consumed += static_cast<std::size_t>(written) * sourceFrameBytes;

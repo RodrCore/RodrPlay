@@ -68,6 +68,8 @@ private:
     QString currentFile_;
     QStringList files_;
     QTimer positionTimer_;
+    bool lastPlaying_ = false;
+    bool lastLost_ = false;
 };
 
 } // namespace rodrplay::ui

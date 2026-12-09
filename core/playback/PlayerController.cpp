@@ -75,6 +75,10 @@ bool PlayerController::isPlaying() const {
     return pipeline_ && pipeline_->isRunning();
 }
 
+bool PlayerController::deviceLost() const {
+    return pipeline_ && pipeline_->deviceLost();
+}
+
 std::uint64_t PlayerController::framesPlayed() const {
     return pipeline_ ? pipeline_->framesPlayed() : 0;
 }

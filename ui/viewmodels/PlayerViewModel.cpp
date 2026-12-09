@@ -14,6 +14,17 @@ const QStringList kSupportedExtensions = {"*.wav", "*.mp3", "*.flac", "*.m4a", "
 PlayerViewModel::PlayerViewModel(core::PlayerController::OutputFactory outputFactory, QObject* parent)
     : QObject(parent), controller_(std::move(outputFactory)) {
     connect(&positionTimer_, &QTimer::timeout, this, &PlayerViewModel::positionChanged);
+    // El pipeline puede detenerse solo (fin de pista, dispositivo perdido): la UI lo sigue.
+    connect(&positionTimer_, &QTimer::timeout, this, [this] {
+        const bool playing = controller_.isPlaying();
+        const bool lost = controller_.deviceLost();
+        if (playing != lastPlaying_ || lost != lastLost_) {
+            lastPlaying_ = playing;
+            lastLost_ = lost;
+            emit isPlayingChanged();
+            emit statusChanged();
+        }
+    });
     positionTimer_.start(kPositionPollMs);
     refreshFiles();
 }
@@ -43,7 +54,7 @@ void PlayerViewModel::playFile(const QString& fileName) {
 }
 
 StatusText PlayerViewModel::statusText() const {
-    return describeStatus(controller_.playbackStatus(), !currentFile_.isEmpty());
+    return describeStatus(controller_.playbackStatus(), !currentFile_.isEmpty(), controller_.deviceLost());
 }
 
 QString PlayerViewModel::qualityHeadline() const {

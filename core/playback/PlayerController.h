@@ -28,6 +28,8 @@ public:
     bool seek(std::uint64_t framePosition);
 
     bool isPlaying() const;
+    // El dispositivo de salida desaparecio (DAC desenchufado): la pista se detuvo.
+    bool deviceLost() const;
     engine::AudioFormat currentFormat() const { return currentFormat_; }
     std::uint64_t totalFrames() const { return totalFrames_; }
     std::uint64_t framesPlayed() const;

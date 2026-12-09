@@ -14,9 +14,14 @@ struct StatusText {
     std::string volumeHint; // aviso cuando el volumen de la app no actua (solo en bit-perfect)
 };
 
-inline StatusText describeStatus(const engine::PlaybackStatus& status, bool hasTrack) {
+inline StatusText describeStatus(const engine::PlaybackStatus& status, bool hasTrack, bool deviceLost = false) {
     StatusText text;
     if (!hasTrack) {
+        return text;
+    }
+    if (deviceLost) {
+        text.headline = "Dispositivo de audio desconectado";
+        text.detail = "La reproducción se detuvo. Reconecta el DAC y elige la pista de nuevo.";
         return text;
     }
     if (status.bitPerfect) {

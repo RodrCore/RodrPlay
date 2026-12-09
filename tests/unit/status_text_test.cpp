@@ -78,3 +78,10 @@ TEST_CASE("texto de estado: backend que no garantiza (AAudio) lo dice") {
     CHECK(text.headline == "No bit-perfect");
     CHECK(contains(text.detail, "garantizar"));
 }
+
+TEST_CASE("texto de estado: dispositivo perdido lo dice y no promete bit-perfect") {
+    const auto text = describeStatus(bitPerfectStatus(), /*hasTrack=*/true, /*deviceLost=*/true);
+    CHECK(contains(text.headline, "desconectado"));
+    CHECK(text.headline != "Bit-perfect");
+    CHECK(text.volumeHint.empty());
+}
