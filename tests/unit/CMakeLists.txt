@@ -16,6 +16,7 @@ add_executable(engine_tests
     status_text_test.cpp
     device_ranking_test.cpp
     sample_convert_test.cpp
+    output_layout_test.cpp
     channel_upmix_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)

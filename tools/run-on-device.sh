@@ -20,5 +20,6 @@ adb shell "mkdir -p $REMOTE_FIXTURES"
 adb push tests/fixtures/reference_tone.mp3 "$REMOTE_FIXTURES/reference_tone.mp3" >/dev/null
 adb push tests/fixtures/reference_tone.flac "$REMOTE_FIXTURES/reference_tone.flac" >/dev/null
 adb push tests/fixtures/reference_tone.m4a "$REMOTE_FIXTURES/reference_tone.m4a" >/dev/null
+adb push tests/fixtures/reference_tone_24bit.flac "$REMOTE_FIXTURES/reference_tone_24bit.flac" >/dev/null
 
 adb shell "chmod +x $REMOTE_BIN && RODRPLAY_FIXTURES_DIR=$REMOTE_FIXTURES $REMOTE_BIN; echo EXIT_CODE=\$?"

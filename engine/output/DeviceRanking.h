@@ -57,6 +57,39 @@ inline DeviceKind classifyDeviceId(std::string connectedTo, unsigned formFactor)
     return connectedTo.empty() ? DeviceKind::Unknown : DeviceKind::Builtin;
 }
 
+// Clasifica un dispositivo de salida de Android a partir de
+// AudioDeviceInfo.getType() (constantes AudioDeviceInfo.TYPE_*). Los tipos que
+// no se conocen quedan Unknown. TYPE_USB_ACCESSORY (12) es el telefono actuando
+// como accesorio de otro equipo, no una salida: Unknown.
+constexpr DeviceKind classifyAndroidDeviceType(int type) {
+    switch (type) {
+    case 11: // TYPE_USB_DEVICE
+    case 22: // TYPE_USB_HEADSET
+        return DeviceKind::ExternalUsb;
+    case 7:  // TYPE_BLUETOOTH_SCO
+    case 8:  // TYPE_BLUETOOTH_A2DP
+    case 23: // TYPE_HEARING_AID
+    case 26: // TYPE_BLE_HEADSET
+    case 27: // TYPE_BLE_SPEAKER
+    case 30: // TYPE_BLE_BROADCAST
+        return DeviceKind::Bluetooth;
+    case 6:  // TYPE_LINE_DIGITAL
+    case 9:  // TYPE_HDMI
+    case 10: // TYPE_HDMI_ARC
+    case 29: // TYPE_HDMI_EARC
+        return DeviceKind::Digital;
+    case 1:  // TYPE_BUILTIN_EARPIECE
+    case 2:  // TYPE_BUILTIN_SPEAKER
+    case 3:  // TYPE_WIRED_HEADSET
+    case 4:  // TYPE_WIRED_HEADPHONES
+    case 5:  // TYPE_LINE_ANALOG
+    case 24: // TYPE_BUILTIN_SPEAKER_SAFE
+        return DeviceKind::Builtin;
+    default:
+        return DeviceKind::Unknown;
+    }
+}
+
 struct DeviceCandidate {
     DeviceKind kind = DeviceKind::Unknown;
     bool isSystemDefault = false;

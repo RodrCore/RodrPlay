@@ -15,6 +15,10 @@
     android:installLocation="auto"
     android:versionCode="-- %%INSERT_VERSION_CODE%% --"
     android:versionName="-- %%INSERT_VERSION_NAME%% --">
+    <!-- Pedir al sistema el modo bit-perfect del mezclador para un DAC USB
+         (AudioManager.setPreferredMixerAttributes, Android 14+). Permiso
+         normal: se concede solo al instalar, sin dialogo. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <!-- %%INSERT_FEATURES -->
     <supports-screens
         android:anyDensity="true"
