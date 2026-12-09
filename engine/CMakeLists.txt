@@ -31,9 +31,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Android")
         "${FFMPEG_ANDROID_ROOT}/lib/libavcodec.a"
         "${FFMPEG_ANDROID_ROOT}/lib/libswresample.a"
         "${FFMPEG_ANDROID_ROOT}/lib/libavutil.a")
-    # Todavia no hay build de libsoxr para Android (ver rama host abajo):
-    # stub que mantiene el link, sin resampling real.
-    target_sources(rodrplay_engine PRIVATE resample/ResamplerStub.cpp)
+    # libsoxr para Android: tampoco hay paquete de sistema, se compila con
+    # tools/build-soxr-android.sh (docs/licenses/libsoxr.md), estatico como FFmpeg.
+    set(SOXR_ANDROID_ROOT "${CMAKE_SOURCE_DIR}/build-soxr-android/install/${ANDROID_ABI}")
+    if(NOT EXISTS "${SOXR_ANDROID_ROOT}/lib/libsoxr.a")
+        message(FATAL_ERROR "Falta libsoxr para Android en ${SOXR_ANDROID_ROOT}. Correr tools/build-soxr-android.sh primero.")
+    endif()
+    target_include_directories(rodrplay_engine PUBLIC "${SOXR_ANDROID_ROOT}/include")
+    target_link_libraries(rodrplay_engine PUBLIC "${SOXR_ANDROID_ROOT}/lib/libsoxr.a")
+    target_sources(rodrplay_engine PRIVATE resample/Resampler.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     # FFmpeg para Windows no tiene paquete de sistema (no hay apt): se descarga
     # un build LGPL ya compilado con tools/fetch-ffmpeg-windows.ps1
@@ -67,8 +73,7 @@ else()
     target_link_libraries(rodrplay_engine PUBLIC PkgConfig::FFMPEG)
 
     # libsoxr para resampling de alta calidad (Etapa 3): paquete del sistema
-    # (libsoxr-dev), igual que FFmpeg arriba. Todavia no hay build de libsoxr
-    # para Android (pieza separada, usa ResamplerStub.cpp).
+    # (libsoxr-dev), igual que FFmpeg arriba.
     pkg_check_modules(SOXR REQUIRED IMPORTED_TARGET soxr)
     target_sources(rodrplay_engine PRIVATE resample/Resampler.cpp)
     target_link_libraries(rodrplay_engine PUBLIC PkgConfig::SOXR)
