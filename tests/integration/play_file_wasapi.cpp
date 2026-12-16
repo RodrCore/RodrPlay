@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
         const auto deadline =
             std::chrono::steady_clock::now() +
             std::chrono::milliseconds(static_cast<long long>(durationSeconds * 1000.0) + 2000);
-        while (pipeline.framesPlayed() < totalFrames &&
+        while (pipeline.framesPlayed() < totalFrames && !pipeline.deviceLost() &&
                std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
@@ -180,7 +180,7 @@ int main(int argc, char** argv) {
     pipeline.start();
     if (pauseTest) {
         // A mitad: pausa de 3 s, debe haber silencio (no el ultimo buffer repetido).
-        while (pipeline.framesPlayed() < totalFrames / 2) {
+        while (pipeline.framesPlayed() < totalFrames / 2 && !pipeline.deviceLost()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         const auto t0 = std::chrono::steady_clock::now();
@@ -194,8 +194,13 @@ int main(int argc, char** argv) {
         pipeline.start();
     }
     waitUntilDelivered();
+    const bool lost = pipeline.deviceLost();
     pipeline.stop();
 
+    if (lost) {
+        std::printf("DISPOSITIVO PERDIDO: el pipeline lo detecto y se detuvo\n");
+        return 2;
+    }
     std::printf("buffers tarde (posibles cortes): %u\n", outputView->lateBuffers());
     std::printf("reproduccion terminada\n");
     return 0;

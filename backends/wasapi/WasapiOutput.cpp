@@ -641,7 +641,17 @@ std::size_t WasapiOutput::write(std::span<const std::byte> frames) {
         return 0;
     }
     ensureComOnThisThread();
-    return exclusive_ ? writeExclusive(frames) : writeShared(frames);
+    const std::size_t written = exclusive_ ? writeExclusive(frames) : writeShared(frames);
+    if (written == 0 && !invalidated_) {
+        // Con el DAC desenchufado el evento de WASAPI deja de llegar sin que
+        // ninguna llamada falle en el camino de escritura: hay que preguntar.
+        // Visto en Windows 11 con un DAC USB: RESOURCES_INVALIDATED.
+        UINT32 padding = 0;
+        const HRESULT hr = audioClient_->GetCurrentPadding(&padding);
+        invalidated_ = hr == AUDCLNT_E_DEVICE_INVALIDATED ||
+                       hr == AUDCLNT_E_RESOURCES_INVALIDATED || hr == AUDCLNT_E_SERVICE_NOT_RUNNING;
+    }
+    return written;
 }
 
 std::size_t WasapiOutput::writeShared(std::span<const std::byte> frames) {
@@ -687,8 +697,6 @@ std::size_t WasapiOutput::writeShared(std::span<const std::byte> frames) {
 std::size_t WasapiOutput::writeExclusive(std::span<const std::byte> frames) {
     if (invalidated_) {
         // Dispositivo desconectado: no esperar el evento (nunca llegara).
-        // shortcut: RealtimePipeline todavia no recibe este error; sigue
-        // leyendo el ring y descartando. Pendiente con la deteccion de DAC.
         Sleep(20);
         return 0;
     }
