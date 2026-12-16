@@ -52,14 +52,15 @@ bool FFmpegDecoder::open(const std::string& path) {
     frame_ = av_frame_alloc();
 
     format_ = AudioFormat{static_cast<std::uint32_t>(codecCtx_->sample_rate),
-                           static_cast<std::uint16_t>(codecCtx_->ch_layout.nb_channels), SampleFormat::PCM_S16};
+                          static_cast<std::uint16_t>(codecCtx_->ch_layout.nb_channels),
+                          SampleFormat::PCM_S16};
 
     if (stream->duration != AV_NOPTS_VALUE) {
-        totalFrames_ = static_cast<std::uint64_t>(
-            av_rescale_q(stream->duration, stream->time_base, AVRational{1, codecCtx_->sample_rate}));
+        totalFrames_ = static_cast<std::uint64_t>(av_rescale_q(
+            stream->duration, stream->time_base, AVRational{1, codecCtx_->sample_rate}));
     } else if (fmtCtx_->duration != AV_NOPTS_VALUE) {
         totalFrames_ = static_cast<std::uint64_t>(fmtCtx_->duration) *
-                        static_cast<std::uint64_t>(codecCtx_->sample_rate) / AV_TIME_BASE;
+                       static_cast<std::uint64_t>(codecCtx_->sample_rate) / AV_TIME_BASE;
     } else {
         totalFrames_ = 0;
     }
@@ -76,9 +77,9 @@ bool FFmpegDecoder::initConverter(int outFormat) {
     }
     AVChannelLayout outLayout;
     av_channel_layout_default(&outLayout, codecCtx_->ch_layout.nb_channels);
-    const int swrRet = swr_alloc_set_opts2(&swr_, &outLayout, static_cast<AVSampleFormat>(outFormat),
-                                            codecCtx_->sample_rate, &codecCtx_->ch_layout, codecCtx_->sample_fmt,
-                                            codecCtx_->sample_rate, 0, nullptr);
+    const int swrRet = swr_alloc_set_opts2(
+        &swr_, &outLayout, static_cast<AVSampleFormat>(outFormat), codecCtx_->sample_rate,
+        &codecCtx_->ch_layout, codecCtx_->sample_fmt, codecCtx_->sample_rate, 0, nullptr);
     av_channel_layout_uninit(&outLayout);
     if (swrRet < 0 || swr_ == nullptr || swr_init(swr_) < 0) {
         return false;
@@ -89,8 +90,8 @@ bool FFmpegDecoder::initConverter(int outFormat) {
 
 bool FFmpegDecoder::enableHighBitDepth() {
     // Solo fuentes sin perdida de mas de 16 bits; antes de la primera decode().
-    if (codecCtx_ == nullptr || sourceBitDepth() <= 16 || format_.sampleFormat != SampleFormat::PCM_S16 ||
-        !leftover_.empty()) {
+    if (codecCtx_ == nullptr || sourceBitDepth() <= 16 ||
+        format_.sampleFormat != SampleFormat::PCM_S16 || !leftover_.empty()) {
         return false;
     }
     if (!initConverter(AV_SAMPLE_FMT_S32)) {
@@ -107,7 +108,8 @@ AudioFormat FFmpegDecoder::format() const {
 }
 
 unsigned FFmpegDecoder::sourceBitDepth() const {
-    return codecCtx_ != nullptr ? static_cast<unsigned>(std::max(codecCtx_->bits_per_raw_sample, 0)) : 0;
+    return codecCtx_ != nullptr ? static_cast<unsigned>(std::max(codecCtx_->bits_per_raw_sample, 0))
+                                : 0;
 }
 
 void FFmpegDecoder::appendConvertedFrame() {
@@ -117,10 +119,12 @@ void FFmpegDecoder::appendConvertedFrame() {
     }
     const int channels = format_.channels;
     const int bytesPerSample = outBytesPerSample_;
-    std::vector<std::byte> converted(static_cast<std::size_t>(outSamples) * channels * bytesPerSample);
+    std::vector<std::byte> converted(static_cast<std::size_t>(outSamples) * channels *
+                                     bytesPerSample);
     auto* outPtr = reinterpret_cast<std::uint8_t*>(converted.data());
     const int convertedSamples =
-        swr_convert(swr_, &outPtr, outSamples, const_cast<const std::uint8_t**>(frame_->extended_data), frame_->nb_samples);
+        swr_convert(swr_, &outPtr, outSamples,
+                    const_cast<const std::uint8_t**>(frame_->extended_data), frame_->nb_samples);
     if (convertedSamples > 0) {
         const auto bytes = static_cast<std::size_t>(convertedSamples) * channels * bytesPerSample;
         leftover_.insert(leftover_.end(), converted.begin(), converted.begin() + bytes);
@@ -183,8 +187,9 @@ bool FFmpegDecoder::seek(std::uint64_t framePosition) {
         return false;
     }
     const AVStream* stream = fmtCtx_->streams[streamIndex_];
-    const std::int64_t timestamp = av_rescale_q(static_cast<std::int64_t>(framePosition),
-                                                 AVRational{1, codecCtx_->sample_rate}, stream->time_base);
+    const std::int64_t timestamp =
+        av_rescale_q(static_cast<std::int64_t>(framePosition),
+                     AVRational{1, codecCtx_->sample_rate}, stream->time_base);
     if (av_seek_frame(fmtCtx_, streamIndex_, timestamp, AVSEEK_FLAG_BACKWARD) < 0) {
         return false;
     }

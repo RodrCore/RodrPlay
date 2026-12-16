@@ -33,8 +33,7 @@ TEST_CASE("Resampler consume un chunk completo con la capacidad de salida docume
     for (std::size_t i = 0; i < input.size(); ++i) {
         input[i] = static_cast<std::int16_t>((i % 1000) - 500);
     }
-    const std::size_t outCapacityFrames =
-        (framesIn * outputRate) / inputRate + framesIn;
+    const std::size_t outCapacityFrames = (framesIn * outputRate) / inputRate + framesIn;
     std::vector<std::int16_t> output(outCapacityFrames * channels);
 
     const auto result = r.process(input, output);
@@ -65,7 +64,8 @@ TEST_CASE("Resampler::drain devuelve las muestras que el filtro aun retiene") {
     CHECK(r.drain(output) == 0); // ya vacio
 }
 
-TEST_CASE("Resampler en 32 bits: mismo resultado que en 16 bits (muestras << 16), salvo el dither") {
+TEST_CASE(
+    "Resampler en 32 bits: mismo resultado que en 16 bits (muestras << 16), salvo el dither") {
     constexpr unsigned channels = 2;
     constexpr std::size_t framesIn = 4096;
     Resampler r16(channels, 44100, 48000, SampleFormat::PCM_S16);
@@ -76,7 +76,8 @@ TEST_CASE("Resampler en 32 bits: mismo resultado que en 16 bits (muestras << 16)
     std::vector<std::int16_t> in16(framesIn * channels);
     std::vector<std::int32_t> in32(in16.size());
     for (std::size_t i = 0; i < in16.size(); ++i) {
-        in16[i] = static_cast<std::int16_t>(8000.0 * std::sin(0.05 * static_cast<double>(i / channels)));
+        in16[i] =
+            static_cast<std::int16_t>(8000.0 * std::sin(0.05 * static_cast<double>(i / channels)));
         in32[i] = static_cast<std::int32_t>(in16[i]) * 65536;
     }
     const std::size_t outFrames = (framesIn * 48000) / 44100 + framesIn;
@@ -90,7 +91,8 @@ TEST_CASE("Resampler en 32 bits: mismo resultado que en 16 bits (muestras << 16)
 
     int maxDiff = 0;
     for (std::size_t i = 0; i < p16.framesProduced * channels; ++i) {
-        maxDiff = std::max(maxDiff, std::abs(static_cast<int>(out32[i] >> 16) - static_cast<int>(out16[i])));
+        maxDiff = std::max(maxDiff,
+                           std::abs(static_cast<int>(out32[i] >> 16) - static_cast<int>(out16[i])));
     }
     CHECK(maxDiff <= 2);
 

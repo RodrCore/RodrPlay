@@ -126,7 +126,8 @@ AudioFormat WavDecoder::format() const {
 
 std::size_t WavDecoder::decode(std::span<std::byte> out) {
     const std::uint64_t remaining = dataSize_ - dataPos_;
-    const std::size_t toRead = static_cast<std::size_t>(std::min<std::uint64_t>(remaining, out.size()));
+    const std::size_t toRead =
+        static_cast<std::size_t>(std::min<std::uint64_t>(remaining, out.size()));
     if (toRead == 0) {
         return 0;
     }

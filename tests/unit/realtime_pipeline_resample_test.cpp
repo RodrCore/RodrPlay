@@ -86,7 +86,8 @@ private:
 // acumula los bytes escritos para inspeccion.
 class RateAwareOutput final : public AudioOutput {
 public:
-    explicit RateAwareOutput(std::optional<unsigned> negotiatedRate) : negotiatedRate_(negotiatedRate) {}
+    explicit RateAwareOutput(std::optional<unsigned> negotiatedRate)
+        : negotiatedRate_(negotiatedRate) {}
 
     AudioOutputCapabilities queryCapabilities() const override { return {}; }
 
@@ -160,7 +161,8 @@ private:
 // y el open real).
 class FlakyExclusiveOutput final : public AudioOutput {
 public:
-    explicit FlakyExclusiveOutput(std::optional<unsigned> negotiatedRate) : negotiatedRate_(negotiatedRate) {}
+    explicit FlakyExclusiveOutput(std::optional<unsigned> negotiatedRate)
+        : negotiatedRate_(negotiatedRate) {}
 
     AudioOutputCapabilities queryCapabilities() const override { return {}; }
 
@@ -252,7 +254,8 @@ TEST_CASE("flush distingue fin de pista de pausa, y onAudioThreadStart corre una
         pipeline.configure(std::make_unique<FiniteDecoder>(sourceFrames), std::move(output));
         pipeline.start();
         waitUntilFramesPlayed(pipeline, sourceFrames);
-        std::this_thread::sleep_for(std::chrono::milliseconds(50)); // el hilo de audio ve el fin del stream
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(50)); // el hilo de audio ve el fin del stream
         pipeline.stop();
         CHECK(outputPtr->lastFlushEndOfStream());
         CHECK(outputPtr->audioThreadStarts() == 1);
@@ -288,7 +291,8 @@ TEST_CASE("stop() es inmediato aunque el ring tenga datos pendientes (pausa)") {
     const auto t0 = std::chrono::steady_clock::now();
     pipeline.stop();
     const auto stopMs =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+            .count();
     CHECK(stopMs < 120);
     CHECK(pipeline.framesPlayed() < sourceFrames);
 }
@@ -401,7 +405,8 @@ TEST_CASE("formato PCM_F32 no crea resampler aunque haya tasa no nativa") {
     // FFmpegDecoder produce hoy); con otro formato (p. ej. WavDecoder en
     // PCM_F32) nunca debe consultarse negotiateExclusiveRate() ni crearse
     // un resampler, o los bytes se interpretarian como el tipo equivocado.
-    auto decoder = std::make_unique<FixedFormatDecoder>(AudioFormat{44100, 2, SampleFormat::PCM_F32});
+    auto decoder =
+        std::make_unique<FixedFormatDecoder>(AudioFormat{44100, 2, SampleFormat::PCM_F32});
     auto output = std::make_unique<RateAwareOutput>(/*negotiatedRate=*/48000u);
     RateAwareOutput* outputPtr = output.get();
 
@@ -412,7 +417,8 @@ TEST_CASE("formato PCM_F32 no crea resampler aunque haya tasa no nativa") {
     CHECK(outputPtr->lastOpenFormat().sampleRate == 44100);
 }
 
-TEST_CASE("open exclusivo a la tasa negociada falla: cae a compartido con la tasa original, sin resampler") {
+TEST_CASE("open exclusivo a la tasa negociada falla: cae a compartido con la tasa original, sin "
+          "resampler") {
     auto decoder = std::make_unique<FiniteDecoder>(2048);
     auto output = std::make_unique<FlakyExclusiveOutput>(/*negotiatedRate=*/48000u);
     FlakyExclusiveOutput* outputPtr = output.get();

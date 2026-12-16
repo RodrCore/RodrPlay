@@ -34,7 +34,8 @@ public:
     }
     bool open(const std::string&) override { return true; }
     AudioFormat format() const override {
-        AudioFormat f{sampleRate_, static_cast<std::uint16_t>(channels_), highDepth_ ? SampleFormat::PCM_S32 : SampleFormat::PCM_S16};
+        AudioFormat f{sampleRate_, static_cast<std::uint16_t>(channels_),
+                      highDepth_ ? SampleFormat::PCM_S32 : SampleFormat::PCM_S16};
         f.validBits = highDepth_ ? 24 : 0;
         return f;
     }
@@ -86,7 +87,9 @@ public:
         : path_(path), negotiatedRate_(negotiatedRate) {}
 
     AudioOutputCapabilities queryCapabilities() const override { return {}; }
-    std::optional<unsigned> negotiateExclusiveRate(const AudioFormat&) const override { return negotiatedRate_; }
+    std::optional<unsigned> negotiateExclusiveRate(const AudioFormat&) const override {
+        return negotiatedRate_;
+    }
     bool open(const AudioFormat& fmt, bool) override {
         format_ = fmt;
         return true;
@@ -109,7 +112,8 @@ private:
     std::vector<std::byte> captured_;
 };
 
-constexpr AudioOutputPath kExclusiveCapable{/*exclusive=*/true, /*bitPerfectCapable=*/true, /*monoUpmixed=*/false};
+constexpr AudioOutputPath kExclusiveCapable{/*exclusive=*/true, /*bitPerfectCapable=*/true,
+                                            /*monoUpmixed=*/false};
 constexpr AudioOutputPath kShared{false, false, false};
 
 // Reproduce todo el decoder y devuelve lo que llego al dispositivo.
@@ -147,7 +151,8 @@ PlaybackStatus statusFor(std::unique_ptr<Decoder> decoder, std::unique_ptr<Audio
 } // namespace
 
 TEST_CASE("estado: exclusivo nativo sin cambios es bit-perfect") {
-    const auto status = statusFor(std::make_unique<RampDecoder>(100), std::make_unique<PathOutput>(kExclusiveCapable));
+    const auto status = statusFor(std::make_unique<RampDecoder>(100),
+                                  std::make_unique<PathOutput>(kExclusiveCapable));
     CHECK(status.bitPerfect);
     CHECK(status.exclusive);
     CHECK_FALSE(status.sharedOutput);
@@ -159,21 +164,23 @@ TEST_CASE("estado: exclusivo nativo sin cambios es bit-perfect") {
 }
 
 TEST_CASE("estado: salida compartida no es bit-perfect") {
-    const auto status = statusFor(std::make_unique<RampDecoder>(100), std::make_unique<PathOutput>(kShared));
+    const auto status =
+        statusFor(std::make_unique<RampDecoder>(100), std::make_unique<PathOutput>(kShared));
     CHECK_FALSE(status.bitPerfect);
     CHECK(status.sharedOutput);
 }
 
 TEST_CASE("estado: exclusivo pero backend que no garantiza bit-perfect (AAudio) no lo es") {
     const AudioOutputPath exclusiveNotGuaranteed{true, false, false};
-    const auto status = statusFor(std::make_unique<RampDecoder>(100), std::make_unique<PathOutput>(exclusiveNotGuaranteed));
+    const auto status = statusFor(std::make_unique<RampDecoder>(100),
+                                  std::make_unique<PathOutput>(exclusiveNotGuaranteed));
     CHECK_FALSE(status.bitPerfect);
     CHECK(status.outputNotGuaranteed);
 }
 
 TEST_CASE("estado: resample activo no es bit-perfect y reporta ambas tasas") {
-    const auto status =
-        statusFor(std::make_unique<RampDecoder>(100), std::make_unique<PathOutput>(kExclusiveCapable, 48000u));
+    const auto status = statusFor(std::make_unique<RampDecoder>(100),
+                                  std::make_unique<PathOutput>(kExclusiveCapable, 48000u));
     CHECK_FALSE(status.bitPerfect);
     CHECK(status.resampled);
     CHECK(status.source.sampleRate == 44100);
@@ -182,20 +189,24 @@ TEST_CASE("estado: resample activo no es bit-perfect y reporta ambas tasas") {
 
 TEST_CASE("estado: mono duplicado a estereo no es bit-perfect (decision del dueno)") {
     const AudioOutputPath upmixed{true, true, true};
-    const auto status = statusFor(std::make_unique<RampDecoder>(100, 16, 44100, 1), std::make_unique<PathOutput>(upmixed));
+    const auto status = statusFor(std::make_unique<RampDecoder>(100, 16, 44100, 1),
+                                  std::make_unique<PathOutput>(upmixed));
     CHECK_FALSE(status.bitPerfect);
     CHECK(status.monoDuplicated);
 }
 
 TEST_CASE("estado: fuente de 24 bits recortada a 16 no es bit-perfect; 16 bits o desconocida si") {
-    const auto reduced = statusFor(std::make_unique<RampDecoder>(100, 24), std::make_unique<PathOutput>(kExclusiveCapable));
+    const auto reduced = statusFor(std::make_unique<RampDecoder>(100, 24),
+                                   std::make_unique<PathOutput>(kExclusiveCapable));
     CHECK_FALSE(reduced.bitPerfect);
     CHECK(reduced.bitDepthReduced);
 
-    const auto unknown = statusFor(std::make_unique<RampDecoder>(100, 0), std::make_unique<PathOutput>(kExclusiveCapable));
+    const auto unknown = statusFor(std::make_unique<RampDecoder>(100, 0),
+                                   std::make_unique<PathOutput>(kExclusiveCapable));
     CHECK(unknown.bitPerfect); // p. ej. MP3: la referencia es el PCM decodificado
 
-    const auto sixteen = statusFor(std::make_unique<RampDecoder>(100, 16), std::make_unique<PathOutput>(kExclusiveCapable));
+    const auto sixteen = statusFor(std::make_unique<RampDecoder>(100, 16),
+                                   std::make_unique<PathOutput>(kExclusiveCapable));
     CHECK(sixteen.bitPerfect);
 }
 
@@ -263,7 +274,8 @@ TEST_CASE("alta profundidad: fuente de 24 bits y salida que la lleva llega en S3
 TEST_CASE("alta profundidad: sin soporte de la salida la fuente de 24 bits se recorta y se avisa") {
     auto decoder = std::make_unique<RampDecoder>(100, 24);
     decoder->highDepthCapable = true;
-    const auto status = statusFor(std::move(decoder), std::make_unique<PathOutput>(kExclusiveCapable));
+    const auto status =
+        statusFor(std::move(decoder), std::make_unique<PathOutput>(kExclusiveCapable));
     CHECK(status.source.sampleFormat == SampleFormat::PCM_S16);
     CHECK(status.bitDepthReduced);
     CHECK_FALSE(status.bitPerfect);

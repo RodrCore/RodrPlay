@@ -13,7 +13,9 @@ class WavDecoder final : public Decoder {
 public:
     bool open(const std::string& path) override;
     AudioFormat format() const override;
-    unsigned sourceBitDepth() const override { return static_cast<unsigned>(sampleFormatBytes(format_.sampleFormat) * 8); }
+    unsigned sourceBitDepth() const override {
+        return static_cast<unsigned>(sampleFormatBytes(format_.sampleFormat) * 8);
+    }
     std::size_t decode(std::span<std::byte> out) override;
     bool seek(std::uint64_t framePosition) override;
     std::uint64_t totalFrames() const override;

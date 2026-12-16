@@ -15,15 +15,16 @@ struct PlaybackStatus {
 
     // Razones por las que no lo es (puede haber varias). bitPerfect == true
     // implica que todas son falsas.
-    bool sharedOutput = false;        // salida compartida: el sistema mezcla/resamplea
-    bool outputNotGuaranteed = false; // exclusivo, pero el backend no puede garantizarlo (p. ej. AAudio)
-    bool resampled = false;           // libsoxr cambia la frecuencia
-    bool monoDuplicated = false;      // mono entregado como estereo (muestras intactas, flujo distinto)
-    bool bitDepthReduced = false;     // fuente de mas de 16 bits recortada a 16 por el decoder
+    bool sharedOutput = false; // salida compartida: el sistema mezcla/resamplea
+    bool outputNotGuaranteed =
+        false;                   // exclusivo, pero el backend no puede garantizarlo (p. ej. AAudio)
+    bool resampled = false;      // libsoxr cambia la frecuencia
+    bool monoDuplicated = false; // mono entregado como estereo (muestras intactas, flujo distinto)
+    bool bitDepthReduced = false; // fuente de mas de 16 bits recortada a 16 por el decoder
 
-    bool exclusive = false;           // el dispositivo se abrio en modo exclusivo
-    AudioFormat source{};             // formato del archivo
-    AudioFormat output{};             // formato entregado al dispositivo
+    bool exclusive = false; // el dispositivo se abrio en modo exclusivo
+    AudioFormat source{};   // formato del archivo
+    AudioFormat output{};   // formato entregado al dispositivo
 };
 
 } // namespace rodrplay::engine

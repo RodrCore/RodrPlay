@@ -31,15 +31,15 @@ struct AudioFormat {
 // de la misma forma que PCM; se revisita en Etapa 4 cuando se implementen.
 constexpr std::size_t sampleFormatBytes(SampleFormat sf) {
     switch (sf) {
-        case SampleFormat::PCM_S16:
-            return 2;
-        case SampleFormat::PCM_S24:
-            return 3;
-        case SampleFormat::PCM_S32:
-        case SampleFormat::PCM_F32:
-            return 4;
-        default:
-            return 0;
+    case SampleFormat::PCM_S16:
+        return 2;
+    case SampleFormat::PCM_S24:
+        return 3;
+    case SampleFormat::PCM_S32:
+    case SampleFormat::PCM_F32:
+        return 4;
+    default:
+        return 0;
     }
 }
 

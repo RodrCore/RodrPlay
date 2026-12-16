@@ -71,7 +71,8 @@ Bytes decodeDirect(const std::string& path, bool highBitDepth = false) {
     if (highBitDepth) {
         REQUIRE(decoder->enableHighBitDepth());
     }
-    REQUIRE(decoder->format().sampleFormat == (highBitDepth ? SampleFormat::PCM_S32 : SampleFormat::PCM_S16));
+    REQUIRE(decoder->format().sampleFormat ==
+            (highBitDepth ? SampleFormat::PCM_S32 : SampleFormat::PCM_S16));
     Bytes all;
     Bytes chunk(16384);
     for (;;) {
@@ -87,10 +88,11 @@ Bytes decodeDirect(const std::string& path, bool highBitDepth = false) {
 // Decodificador de referencia: el CLI de FFmpeg, PCM crudo por stdout
 // (`pcmFormat`: s16le o s32le), mismo numero de canales y tasa que el archivo
 // (sin remuestreo ni mezcla).
-std::optional<Bytes> decodeWithReferenceCli(const std::string& path, const std::string& pcmFormat = "s16le") {
+std::optional<Bytes> decodeWithReferenceCli(const std::string& path,
+                                            const std::string& pcmFormat = "s16le") {
 #if defined(__linux__)
-    const std::string command =
-        "ffmpeg -v error -nostdin -i '" + path + "' -f " + pcmFormat + " -acodec pcm_" + pcmFormat + " - 2>/dev/null";
+    const std::string command = "ffmpeg -v error -nostdin -i '" + path + "' -f " + pcmFormat +
+                                " -acodec pcm_" + pcmFormat + " - 2>/dev/null";
     FILE* pipe = popen(command.c_str(), "r");
     if (pipe == nullptr) {
         return std::nullopt;
@@ -195,7 +197,8 @@ TEST_CASE("decodificador == referencia ffmpeg (bit a bit): FLAC, WAV, MP3, AAC")
         const auto reference = decodeWithReferenceCli(path);
         if (!reference) {
             const char* required = std::getenv("RODRPLAY_REQUIRE_REFERENCE_DECODER");
-            INFO("no se pudo ejecutar el decodificador de referencia (ffmpeg) para " << std::string(name));
+            INFO("no se pudo ejecutar el decodificador de referencia (ffmpeg) para "
+                 << std::string(name));
             if (required != nullptr && std::string(required) == "1") {
                 FAIL("falta el decodificador de referencia y RODRPLAY_REQUIRE_REFERENCE_DECODER=1");
             }

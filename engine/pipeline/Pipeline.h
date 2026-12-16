@@ -18,7 +18,7 @@ public:
 
     // Wires a decoder and output; takes ownership of both.
     virtual void configure(std::unique_ptr<Decoder> decoder,
-                            std::unique_ptr<AudioOutput> output) = 0;
+                           std::unique_ptr<AudioOutput> output) = 0;
 
     // Starts the real-time audio thread. All buffers must already be
     // allocated by this point.

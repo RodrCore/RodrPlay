@@ -5,8 +5,8 @@
 #include <cstdint>
 #include <span>
 #include <thread>
-#include <vector>
 #include <utility>
+#include <vector>
 
 #include "engine/dsp/Gain.h"
 #include "engine/format/AudioFormat.h"
@@ -16,12 +16,10 @@ namespace rodrplay::engine {
 namespace {
 
 // Vistas tipadas sobre bytes para el resampler (S16 o S32; mismo ancho que la muestra).
-template <typename T>
-std::span<const T> asSamples(std::span<const std::byte> bytes) {
+template <typename T> std::span<const T> asSamples(std::span<const std::byte> bytes) {
     return {reinterpret_cast<const T*>(bytes.data()), bytes.size() / sizeof(T)};
 }
-template <typename T>
-std::span<T> asSamples(std::span<std::byte> bytes) {
+template <typename T> std::span<T> asSamples(std::span<std::byte> bytes) {
     return {reinterpret_cast<T*>(bytes.data()), bytes.size() / sizeof(T)};
 }
 
@@ -31,8 +29,8 @@ constexpr bool isResamplableFormat(SampleFormat f) {
 
 // Calentamiento (ver configure()): process() con entradas de ceros.
 template <typename T>
-void warmUpResampler(Resampler& resampler, std::size_t chunkSamples, std::span<std::byte> outBytes, int chunks,
-                     int bigMultiple) {
+void warmUpResampler(Resampler& resampler, std::size_t chunkSamples, std::span<std::byte> outBytes,
+                     int chunks, int bigMultiple) {
     const std::vector<T> input(chunkSamples, 0);
     const auto out = asSamples<T>(outBytes);
     for (int i = 0; i < chunks; ++i) {
@@ -49,7 +47,8 @@ RealtimePipeline::~RealtimePipeline() {
     stop();
 }
 
-void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_ptr<AudioOutput> output) {
+void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder,
+                                 std::unique_ptr<AudioOutput> output) {
     decoder_ = std::move(decoder);
     output_ = std::move(output);
 
@@ -75,8 +74,8 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     // siendo el de antes de esta pieza: solo exclusivo nativo o compartido.
     if (isResamplableFormat(fmt.sampleFormat)) {
         if (const auto negotiatedRate = output_->negotiateExclusiveRate(fmt)) {
-            auto resampler =
-                std::make_unique<Resampler>(fmt.channels, fmt.sampleRate, *negotiatedRate, fmt.sampleFormat);
+            auto resampler = std::make_unique<Resampler>(fmt.channels, fmt.sampleRate,
+                                                         *negotiatedRate, fmt.sampleFormat);
             if (resampler->valid()) {
                 resampler_ = std::move(resampler);
                 outputFmt.sampleRate = *negotiatedRate;
@@ -106,9 +105,10 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     // Una fuente de mas de 16 bits que el decoder siga entregando en S16 llega
     // recortada (salida sin soporte de alta profundidad). 0 = desconocido o con
     // perdida: la referencia es el PCM decodificado.
-    status_.bitDepthReduced = fmt.sampleFormat == SampleFormat::PCM_S16 && decoder_->sourceBitDepth() > 16;
-    status_.bitPerfect = path.exclusive && path.bitPerfectCapable && !status_.resampled && !status_.monoDuplicated &&
-                         !status_.bitDepthReduced;
+    status_.bitDepthReduced =
+        fmt.sampleFormat == SampleFormat::PCM_S16 && decoder_->sourceBitDepth() > 16;
+    status_.bitPerfect = path.exclusive && path.bitPerfectCapable && !status_.resampled &&
+                         !status_.monoDuplicated && !status_.bitDepthReduced;
 
     bytesPerFrame_ = sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
     const std::size_t chunkBytes = kDecodeChunkFrames * bytesPerFrame_;
@@ -116,7 +116,8 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
     audioChunk_.assign(chunkBytes, std::byte{0});
 
     if (resampler_) {
-        const std::size_t outBytesPerFrame = sampleFormatBytes(outputFmt.sampleFormat) * outputFmt.channels;
+        const std::size_t outBytesPerFrame =
+            sampleFormatBytes(outputFmt.sampleFormat) * outputFmt.channels;
         const std::size_t resampledFrameCapacity =
             (kDecodeChunkFrames * outputFmt.sampleRate) / fmt.sampleRate + kDecodeChunkFrames;
         resampledChunk_.assign(resampledFrameCapacity * outBytesPerFrame, std::byte{0});
@@ -133,11 +134,11 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder, std::unique_p
         // alimenta al resampler con chunks completos (ver audioLoop).
         const std::size_t chunkSamples = kDecodeChunkFrames * fmt.channels;
         if (fmt.sampleFormat == SampleFormat::PCM_S32) {
-            warmUpResampler<std::int32_t>(*resampler_, chunkSamples, resampledChunk_, kResamplerWarmupChunks,
-                                          kResamplerWarmupBigChunkMultiple);
+            warmUpResampler<std::int32_t>(*resampler_, chunkSamples, resampledChunk_,
+                                          kResamplerWarmupChunks, kResamplerWarmupBigChunkMultiple);
         } else {
-            warmUpResampler<std::int16_t>(*resampler_, chunkSamples, resampledChunk_, kResamplerWarmupChunks,
-                                          kResamplerWarmupBigChunkMultiple);
+            warmUpResampler<std::int16_t>(*resampler_, chunkSamples, resampledChunk_,
+                                          kResamplerWarmupChunks, kResamplerWarmupBigChunkMultiple);
         }
     } else {
         resampledChunk_.clear();
@@ -183,10 +184,11 @@ bool RealtimePipeline::seek(std::uint64_t framePosition) {
         stop();
     }
     const bool ok = decoder_->seek(framePosition);
-    ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes); // descarta datos en vuelo de antes del seek
+    ring_ = std::make_unique<RingBuffer>(
+        kRingCapacityBytes); // descarta datos en vuelo de antes del seek
     pendingBytes_ = 0;
     framesPlayed_.store(ok ? framePosition : framesPlayed_.load(std::memory_order_relaxed),
-                         std::memory_order_relaxed);
+                        std::memory_order_relaxed);
     if (wasRunning && ok) {
         start();
     }
@@ -274,7 +276,8 @@ void RealtimePipeline::audioLoop() {
             return;
         }
         const float target = volume_.load(std::memory_order_relaxed);
-        applyGainRamp(data, status_.source.sampleFormat, status_.source.channels, lastGain_, target);
+        applyGainRamp(data, status_.source.sampleFormat, status_.source.channels, lastGain_,
+                      target);
         lastGain_ = target;
     };
     for (;;) {
@@ -306,9 +309,11 @@ void RealtimePipeline::audioLoop() {
                     // nivel si hace falta fin de pista sin malloc (p. ej. gapless).
                     const std::size_t channels = status_.source.channels;
                     const std::size_t sampleBytes = sampleFormatBytes(status_.source.sampleFormat);
-                    const std::size_t framesOut = status_.source.sampleFormat == SampleFormat::PCM_S32
-                                                      ? resampler_->drain(asSamples<std::int32_t>(std::span(resampledChunk_)))
-                                                      : resampler_->drain(asSamples<std::int16_t>(std::span(resampledChunk_)));
+                    const std::size_t framesOut =
+                        status_.source.sampleFormat == SampleFormat::PCM_S32
+                            ? resampler_->drain(asSamples<std::int32_t>(std::span(resampledChunk_)))
+                            : resampler_->drain(
+                                  asSamples<std::int16_t>(std::span(resampledChunk_)));
                     const std::size_t outBytes = framesOut * channels * sampleBytes;
                     applyVolume(std::span<std::byte>(resampledChunk_).first(outBytes));
                     writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
@@ -333,12 +338,14 @@ void RealtimePipeline::audioLoop() {
             const std::size_t channels = status_.source.channels;
             const std::size_t sampleBytes = sampleFormatBytes(status_.source.sampleFormat);
             const std::size_t framesIn = bytesRead / bytesPerFrame_;
-            const std::span<const std::byte> inBytes = std::span<const std::byte>(audioChunk_).first(framesIn * bytesPerFrame_);
-            const auto result = status_.source.sampleFormat == SampleFormat::PCM_S32
-                                    ? resampler_->process(asSamples<std::int32_t>(inBytes),
-                                                          asSamples<std::int32_t>(std::span(resampledChunk_)))
-                                    : resampler_->process(asSamples<std::int16_t>(inBytes),
-                                                          asSamples<std::int16_t>(std::span(resampledChunk_)));
+            const std::span<const std::byte> inBytes =
+                std::span<const std::byte>(audioChunk_).first(framesIn * bytesPerFrame_);
+            const auto result =
+                status_.source.sampleFormat == SampleFormat::PCM_S32
+                    ? resampler_->process(asSamples<std::int32_t>(inBytes),
+                                          asSamples<std::int32_t>(std::span(resampledChunk_)))
+                    : resampler_->process(asSamples<std::int16_t>(inBytes),
+                                          asSamples<std::int16_t>(std::span(resampledChunk_)));
 
             const std::size_t outBytes = result.framesProduced * channels * sampleBytes;
             applyVolume(std::span<std::byte>(resampledChunk_).first(outBytes));

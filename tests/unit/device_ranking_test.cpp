@@ -41,7 +41,8 @@ TEST_CASE("classifyDeviceId: rutas de sysfs de Linux (tarjetas ALSA reales)") {
           DeviceKind::Builtin);
 }
 
-TEST_CASE("classifyAndroidDeviceType: USB, Bluetooth, digital e integrado segun AudioDeviceInfo.TYPE_*") {
+TEST_CASE(
+    "classifyAndroidDeviceType: USB, Bluetooth, digital e integrado segun AudioDeviceInfo.TYPE_*") {
     CHECK(classifyAndroidDeviceType(11) == DeviceKind::ExternalUsb); // USB_DEVICE
     CHECK(classifyAndroidDeviceType(22) == DeviceKind::ExternalUsb); // USB_HEADSET
     CHECK(classifyAndroidDeviceType(8) == DeviceKind::Bluetooth);    // BLUETOOTH_A2DP
@@ -49,7 +50,7 @@ TEST_CASE("classifyAndroidDeviceType: USB, Bluetooth, digital e integrado segun 
     CHECK(classifyAndroidDeviceType(9) == DeviceKind::Digital);      // HDMI
     CHECK(classifyAndroidDeviceType(2) == DeviceKind::Builtin);      // BUILTIN_SPEAKER
     CHECK(classifyAndroidDeviceType(4) == DeviceKind::Builtin);      // WIRED_HEADPHONES (analogico)
-    CHECK(classifyAndroidDeviceType(12) == DeviceKind::Unknown);     // USB_ACCESSORY: no es una salida
+    CHECK(classifyAndroidDeviceType(12) == DeviceKind::Unknown); // USB_ACCESSORY: no es una salida
     CHECK(classifyAndroidDeviceType(999) == DeviceKind::Unknown);
 }
 

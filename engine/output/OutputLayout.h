@@ -25,8 +25,9 @@ struct OutputLayout {
 // anchos (siguen siendo bit-perfect), y solo al final duplicar mono. `only`
 // (diagnostico) deja un unico contenedor. std::nullopt si ninguno sirve.
 // Hilo de control: `accepts` suele consultar al sistema.
-inline std::optional<OutputLayout> pickOutputLayout(const AudioFormat& fmt, std::optional<SampleFormat> only,
-                                                    const std::function<bool(const OutputLayout&)>& accepts) {
+inline std::optional<OutputLayout>
+pickOutputLayout(const AudioFormat& fmt, std::optional<SampleFormat> only,
+                 const std::function<bool(const OutputLayout&)>& accepts) {
     Container containers[4];
     const std::size_t count = losslessContainers(fmt, containers);
     for (const bool upmix : {false, true}) {

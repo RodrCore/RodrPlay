@@ -13,7 +13,7 @@ namespace {
 
 // Escribe un WAV PCM16 mono minimo con las muestras dadas y devuelve su ruta.
 std::string writeReferenceWav(const std::string& path, std::uint32_t sampleRate,
-                               const std::vector<std::int16_t>& samples) {
+                              const std::vector<std::int16_t>& samples) {
     std::ofstream f(path, std::ios::binary);
     const auto dataBytes = static_cast<std::uint32_t>(samples.size() * sizeof(std::int16_t));
     const std::uint32_t riffSize = 36 + dataBytes;
@@ -46,7 +46,8 @@ std::string writeReferenceWav(const std::string& path, std::uint32_t sampleRate,
 
 TEST_CASE("WavDecoder lee un WAV PCM16 de referencia muestra por muestra") {
     const std::vector<std::int16_t> reference = {0, 1000, -1000, 32767, -32768, 42};
-    const std::string path = (std::filesystem::temp_directory_path() / "rodrplay_test_ref.wav").string();
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "rodrplay_test_ref.wav").string();
     writeReferenceWav(path, 44100, reference);
 
     WavDecoder decoder;
@@ -70,7 +71,8 @@ TEST_CASE("WavDecoder lee un WAV PCM16 de referencia muestra por muestra") {
 
 TEST_CASE("WavDecoder seek posiciona por frame exacto") {
     const std::vector<std::int16_t> reference = {10, 20, 30, 40, 50};
-    const std::string path = (std::filesystem::temp_directory_path() / "rodrplay_test_seek.wav").string();
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "rodrplay_test_seek.wav").string();
     writeReferenceWav(path, 8000, reference);
 
     WavDecoder decoder;

@@ -2,7 +2,8 @@
 // en Windows via el Pipeline real y WasapiOutput. Elige WavDecoder o
 // FFmpegDecoder segun la extension.
 // Uso: play_file_wasapi --list
-//      play_file_wasapi <archivo> [--device N] [--container 24|32] [--pause | --pause-ms N]   (N de --list: modo exclusivo)
+//      play_file_wasapi <archivo> [--device N] [--container 24|32] [--pause | --pause-ms N]   (N de
+//      --list: modo exclusivo)
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -42,7 +43,8 @@ int main(int argc, char** argv) {
         const auto devices = backends::listWasapiPlaybackDevices();
         const char* kindNames[] = {"desconocido", "integrado", "USB", "digital", "bluetooth"};
         for (std::size_t i = 0; i < devices.size(); ++i) {
-            std::printf("%zu  %s  [%s%s]\n", i, devices[i].name.c_str(), kindNames[static_cast<int>(devices[i].kind)],
+            std::printf("%zu  %s  [%s%s]\n", i, devices[i].name.c_str(),
+                        kindNames[static_cast<int>(devices[i].kind)],
                         devices[i].isSystemDefault ? ", predeterminado" : "");
             std::wprintf(L"     conectado a: %ls\n", devices[i].connectedTo.c_str());
         }
@@ -96,7 +98,8 @@ int main(int argc, char** argv) {
         if (std::string(argv[i]) == "--device" && i + 1 < argc) {
             const std::string value = argv[++i];
             if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos) {
-                std::fprintf(stderr, "--device espera un numero de --list, no '%s'\n", value.c_str());
+                std::fprintf(stderr, "--device espera un numero de --list, no '%s'\n",
+                             value.c_str());
                 return 1;
             }
             deviceIndex = std::stoi(value);
@@ -145,7 +148,8 @@ int main(int argc, char** argv) {
         }
         const bool exclusiveOk = probe.open(probeFmt, /*exclusiveMode=*/true);
         probe.close();
-        std::printf("modo exclusivo (%d): %s\n", deviceIndex, exclusiveOk ? "si" : "no, cae a compartido");
+        std::printf("modo exclusivo (%d): %s\n", deviceIndex,
+                    exclusiveOk ? "si" : "no, cae a compartido");
     }
 
     const backends::WasapiOutput* outputView = output.get();
@@ -155,7 +159,8 @@ int main(int argc, char** argv) {
         const auto status = rodrplay::ui::describeStatus(pipeline.status(), /*hasTrack=*/true);
         std::printf("estado: %s - %s\n", status.headline.c_str(), status.detail.c_str());
     }
-    std::printf("salida real: %u Hz, contenedor de %d bytes, %s%s\n", outputView->format().sampleRate,
+    std::printf("salida real: %u Hz, contenedor de %d bytes, %s%s\n",
+                outputView->format().sampleRate,
                 static_cast<int>(engine::sampleFormatBytes(outputView->deviceFormat())),
                 outputView->isExclusive() ? "exclusivo" : "compartido",
                 outputView->isMonoUpmixed() ? " (mono duplicado a los 2 canales)" : "");
@@ -164,8 +169,10 @@ int main(int argc, char** argv) {
     // escrito al dispositivo); stop()/close() se encargan de que suene la cola.
     const auto waitUntilDelivered = [&] {
         const auto deadline =
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(durationSeconds * 1000.0) + 2000);
-        while (pipeline.framesPlayed() < totalFrames && std::chrono::steady_clock::now() < deadline) {
+            std::chrono::steady_clock::now() +
+            std::chrono::milliseconds(static_cast<long long>(durationSeconds * 1000.0) + 2000);
+        while (pipeline.framesPlayed() < totalFrames &&
+               std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     };
@@ -178,8 +185,10 @@ int main(int argc, char** argv) {
         }
         const auto t0 = std::chrono::steady_clock::now();
         pipeline.stop();
-        std::printf("stop() tardo %lld ms\n", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                    std::chrono::steady_clock::now() - t0).count()));
+        std::printf("stop() tardo %lld ms\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                               std::chrono::steady_clock::now() - t0)
+                                               .count()));
         std::printf("pausa de %d ms...\n", pauseMs);
         std::this_thread::sleep_for(std::chrono::milliseconds(pauseMs));
         pipeline.start();

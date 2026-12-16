@@ -48,9 +48,11 @@ TEST_CASE("pickOutputLayout: ensanchar gana a duplicar mono (sigue siendo bit-pe
     CHECK_FALSE(layout->upmixMono);
 }
 
-TEST_CASE("pickOutputLayout: mono en dispositivo solo estereo se duplica; sin nada compatible, nullopt") {
+TEST_CASE(
+    "pickOutputLayout: mono en dispositivo solo estereo se duplica; sin nada compatible, nullopt") {
     const Device stereoOnly{{{SampleFormat::PCM_S16, 0, 2, false}}};
-    const auto layout = pickOutputLayout({44100, 1, SampleFormat::PCM_S16}, std::nullopt, stereoOnly);
+    const auto layout =
+        pickOutputLayout({44100, 1, SampleFormat::PCM_S16}, std::nullopt, stereoOnly);
     REQUIRE(layout.has_value());
     CHECK(layout->upmixMono);
     CHECK(layout->channels == 2);
@@ -63,8 +65,10 @@ TEST_CASE("pickOutputLayout: mono en dispositivo solo estereo se duplica; sin na
 
 TEST_CASE("pickOutputLayout: el contenedor forzado descarta los demas") {
     const Device dev{{{SampleFormat::PCM_S16, 0, 2, false}, {SampleFormat::PCM_S32, 0, 2, false}}};
-    const auto layout = pickOutputLayout({44100, 2, SampleFormat::PCM_S16}, SampleFormat::PCM_S32, dev);
+    const auto layout =
+        pickOutputLayout({44100, 2, SampleFormat::PCM_S16}, SampleFormat::PCM_S32, dev);
     REQUIRE(layout.has_value());
     CHECK(layout->format == SampleFormat::PCM_S32);
-    CHECK_FALSE(pickOutputLayout({44100, 2, SampleFormat::PCM_S16}, SampleFormat::PCM_S24, dev).has_value());
+    CHECK_FALSE(pickOutputLayout({44100, 2, SampleFormat::PCM_S16}, SampleFormat::PCM_S24, dev)
+                    .has_value());
 }

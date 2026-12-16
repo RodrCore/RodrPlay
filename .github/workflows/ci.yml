@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: clang-format check
-        run: find engine tests -name '*.h' -o -name '*.cpp' | xargs clang-format --dry-run --Werror
+        # Version fijada: cada version de clang-format formatea distinto, y la
+        # del runner no es la de la maquina de desarrollo.
+        run: find engine tests -name '*.h' -o -name '*.cpp' | xargs pipx run clang-format==21.1.8 --dry-run --Werror
       # clang-tidy se añade cuando haya suficiente código fuente real
       # (necesita compile_commands.json con dependencias resueltas).
