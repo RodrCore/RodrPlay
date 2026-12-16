@@ -1,8 +1,8 @@
 # Etapa 3 — Motor de calidad
 
-- Estado: pendiente
-- Fecha de inicio:
-- Fecha de cierre:
+- Estado: cerrada por decisión del dueño del proyecto, con dos criterios sin cumplir (ver "Cierre")
+- Fecha de inicio: 2026-12-04
+- Fecha de cierre: 2026-12-15
 
 ## Objetivo
 
@@ -36,6 +36,15 @@ Pasar de "se escucha bien" (Etapas 1, 2 y 2b, salida compartida/mezclada por el 
 - [x] Volumen de la app no toca la señal en modo bit-perfect (verificado: la salida es bit a bit igual con cualquier posición de volumen de la app).
 - [x] UI muestra el estado real (bit-perfect o no, y por qué) durante la reproducción. (Visto en pantalla en un teléfono Android real el 2026-12-09, ver nota de esa fecha; el caso "Bit-perfect" en pantalla espera a un DAC USB.)
 - [ ] Pruebas bit-exact contra un decodificador de referencia corriendo en CI para MP3, FLAC, WAV y AAC.
+
+## Cierre
+
+2026-12-15: el dueño del proyecto decidió cerrar la etapa con 6 de 8 criterios cumplidos. Los dos restantes quedan **sin marcar** y pasan al backlog:
+
+- **USB directo en Android** (bit-perfect en el teléfono): no está implementado. Con el DAC real se vio que el POCO X6 Pro no ofrece el bit-perfect del sistema, así que hace falta un driver UAC propio (libusb). La excepción que prevé el criterio es "sin hardware para probarlo", y hardware sí hubo: es una decisión de alcance, no un caso cubierto por el criterio.
+- **Pruebas bit-exact en CI:** existen y pasan en local (Linux y Windows), y `.github/workflows/ci.yml` está escrito, pero **la CI nunca se ha ejecutado** porque el repositorio no tiene remoto en GitHub. Falta crearlo, hacer push y ver los dos jobs en verde. Mientras tanto, la regla de `CLAUDE.md` (bit-exact obligatorias en CI para cambios del pipeline) se cumple corriéndolas a mano.
+
+Otros pendientes que se arrastran: reanudar al volver a enchufar el DAC; el audio defectuoso una vez en la VM de Windows (causa desconocida); probar en un Windows físico; `AlsaOutput` y `WasapiOutput` no usan `OutputLayout.h`.
 
 ## Notas
 
