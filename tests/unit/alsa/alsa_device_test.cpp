@@ -12,6 +12,15 @@ using namespace rodrplay::backends;
 using rodrplay::engine::AudioFormat;
 using rodrplay::engine::SampleFormat;
 
+namespace {
+// El runner de CI no tiene tarjeta de sonido.
+bool hasCard0() {
+    const auto devices = listAlsaPlaybackDevices();
+    return std::any_of(devices.begin(), devices.end(),
+                       [](const AlsaDeviceInfo& d) { return d.card == 0 && d.device == 0; });
+}
+} // namespace
+
 TEST_CASE("hwDeviceString formatea card:device como hw:card,device") {
     CHECK(hwDeviceString(0, 0) == "hw:0,0");
     CHECK(hwDeviceString(3, 2) == "hw:3,2");
@@ -118,7 +127,8 @@ TEST_CASE("negotiateExclusiveRate con el formato nativo de la tarjeta devuelve n
     CHECK_FALSE(rate.has_value());
 }
 
-TEST_CASE("negotiateExclusiveRate con una tasa no nativa devuelve la tasa real de la tarjeta") {
+TEST_CASE("negotiateExclusiveRate con una tasa no nativa devuelve la tasa real de la tarjeta" *
+          doctest::skip(!hasCard0())) {
     AlsaOutput out;
     out.selectDevice(0, 0);
     const auto rate = out.negotiateExclusiveRate({44100, 2, SampleFormat::PCM_S16});
