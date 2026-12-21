@@ -17,6 +17,7 @@
 #include "engine/decoder/FFmpegDecoder.h"
 #include "engine/decoder/WavDecoder.h"
 #include "engine/pipeline/RealtimePipeline.h"
+#include "tests/integration/EqOption.h"
 #include "ui/viewmodels/StatusText.h"
 
 using namespace rodrplay;
@@ -76,7 +77,11 @@ int main(int argc, char** argv) {
     std::optional<engine::SampleFormat> container; // --container 24|32: fuerza el ensanche
     bool pauseTest = false;
     int pauseMs = 3000;
+    std::string eqPath; // --eq <archivo>: EQ desde un archivo de ajustes
     for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--eq" && i + 1 < argc) {
+            eqPath = argv[++i];
+        }
         if (std::string(argv[i]) == "--pause") {
             pauseTest = true;
         }
@@ -154,6 +159,13 @@ int main(int argc, char** argv) {
 
     const backends::WasapiOutput* outputView = output.get();
     engine::RealtimePipeline pipeline;
+    if (!eqPath.empty()) {
+        const auto chain = rodrplay::harness::makeEqChain(eqPath);
+        if (!chain) {
+            return 1;
+        }
+        pipeline.setDspChain(chain);
+    }
     pipeline.configure(std::move(decoder), std::move(output));
     {
         const auto status = rodrplay::ui::describeStatus(pipeline.status(), /*hasTrack=*/true);

@@ -2,10 +2,12 @@
 // audio: una fuente senoidal sintetica (estereo, S32 con 24 bits utiles) y una
 // salida que acepta todo al instante, asi el pipeline corre mas rapido que
 // tiempo real y la fraccion de CPU sale del tiempo medido por etapa.
-// Uso: pipeline_bench [--seconds N] [--rate R] [--out-rate R] [--volume V]
+// Uso: pipeline_bench [--seconds N] [--rate R] [--out-rate R] [--volume V] [--eq-bands N]
 //   --out-rate: tasa que la salida "exige" (0 = la de la fuente, sin resampler)
 //   --volume:   volumen de la app (1.0 = nada que procesar; otro valor activa el
 //               camino en double con dithering, en una salida no bit-perfect)
+//   --eq-bands: EQ con N picos activos (0-10, ganancias alternas +-6 dB); 0 = sin EQ
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +20,8 @@
 #include <vector>
 
 #include "engine/decoder/Decoder.h"
+#include "engine/dsp/DspChain.h"
+#include "engine/dsp/EqStage.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
 
@@ -102,6 +106,7 @@ int main(int argc, char** argv) {
     unsigned rate = 44100;
     unsigned outRate = 0;
     float volume = 1.0f;
+    unsigned eqBands = 0;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string key = argv[i];
         const char* value = argv[i + 1];
@@ -113,6 +118,8 @@ int main(int argc, char** argv) {
             outRate = static_cast<unsigned>(std::atoi(value));
         } else if (key == "--volume") {
             volume = static_cast<float>(std::atof(value));
+        } else if (key == "--eq-bands") {
+            eqBands = std::min(10u, static_cast<unsigned>(std::atoi(value)));
         } else {
             std::fprintf(stderr, "argumento desconocido: %s\n", key.c_str());
             return 2;
@@ -120,6 +127,18 @@ int main(int argc, char** argv) {
     }
 
     RealtimePipeline pipeline;
+    if (eqBands > 0) {
+        auto chain = std::make_shared<DspChain>();
+        auto eq = std::make_unique<EqStage>();
+        auto settings = defaultTenBandEq();
+        settings.enabled = true;
+        for (unsigned i = 0; i < eqBands; ++i) {
+            settings.bands[i].gainDb = (i % 2 == 0) ? 6.0 : -6.0;
+        }
+        eq->setSettings(settings);
+        chain->add(std::move(eq));
+        pipeline.setDspChain(chain);
+    }
     auto decoder = std::make_unique<SineDecoder>(rate, seconds);
     const std::uint64_t total = decoder->totalFrames();
     pipeline.configure(std::move(decoder), std::make_unique<NullOutput>(outRate));
@@ -136,9 +155,9 @@ int main(int argc, char** argv) {
     pipeline.stop();
 
     const auto status = pipeline.status();
-    std::printf("fuente %u Hz 24 bits -> salida %u Hz, volumen %.2f, %.0f s de audio en %.2f s "
-                "(%.0fx tiempo real)\n",
-                rate, status.output.sampleRate, volume, seconds, wall, seconds / wall);
+    std::printf("fuente %u Hz 24 bits -> salida %u Hz, volumen %.2f, EQ %u bandas, %.0f s de audio "
+                "en %.2f s (%.0fx tiempo real)\n",
+                rate, status.output.sampleRate, volume, eqBands, seconds, wall, seconds / wall);
     const auto m = pipeline.metrics();
     std::printf("%-9s %9s %9s %10s %12s %9s %8s\n", "etapa", "llamadas", "frames", "CPU %",
                 "max us/llam", "lat.fr", "lat.ms");
