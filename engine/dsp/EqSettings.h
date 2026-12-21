@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace rodrplay::engine {
@@ -37,14 +38,18 @@ EqSettings defaultTenBandEq();
 EqSettings sanitize(EqSettings s);
 
 // Lo que consume el hilo de audio: de copia trivial, sin memoria dinamica.
+// bands[i] corresponde a la banda i de los ajustes (con coeficientes de
+// identidad si esta apagada o no hace nada): asi el estado de cada filtro
+// sigue siendo el suyo cuando otra banda se enciende o se apaga.
 struct EqCoeffSet {
-    std::size_t count = 0;
+    std::size_t count = 0;        // bandas en los ajustes
+    std::uint16_t activeMask = 0; // bit i: la banda i hace algo
     std::array<BiquadCoeffs, kMaxEqBands> bands{};
     double preampGain = 1.0; // preamplificador + margen automatico, lineal
     bool identity = true;    // sin filtros con efecto y ganancia total 0 dB
 };
 
-// Solo incluye los filtros activos que hacen algo (un pico o shelf a 0 dB no).
+// Un pico o shelf a 0 dB, o una banda desactivada, no hace nada (bit en 0).
 EqCoeffSet makeCoeffSet(const EqSettings& s, double sampleRate);
 
 } // namespace rodrplay::engine

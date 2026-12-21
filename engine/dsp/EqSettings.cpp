@@ -39,14 +39,17 @@ EqSettings sanitize(EqSettings s) {
 EqCoeffSet makeCoeffSet(const EqSettings& in, double sampleRate) {
     const EqSettings s = sanitize(in);
     EqCoeffSet out;
-    for (const auto& b : s.bands) {
+    out.count = s.bands.size();
+    for (std::size_t i = 0; i < out.count; ++i) {
+        const auto& b = s.bands[i];
         if (!b.enabled || !hasEffect(b))
             continue;
-        out.bands[out.count++] = designBiquad(b.type, sampleRate, b.freqHz, b.gainDb, b.q);
+        out.bands[i] = designBiquad(b.type, sampleRate, b.freqHz, b.gainDb, b.q);
+        out.activeMask |= static_cast<std::uint16_t>(1u << i);
     }
 
     double totalDb = s.preampDb;
-    if (s.autoHeadroom && out.count > 0) {
+    if (s.autoHeadroom && out.activeMask != 0) {
         const double fmax = std::min(20000.0, 0.45 * sampleRate);
         constexpr int kPoints = 2048;
         double peak = -1e9;
@@ -54,13 +57,14 @@ EqCoeffSet makeCoeffSet(const EqSettings& in, double sampleRate) {
             const double f = 20.0 * std::pow(fmax / 20.0, static_cast<double>(i) / (kPoints - 1));
             double db = 0.0;
             for (std::size_t k = 0; k < out.count; ++k)
-                db += biquadResponseDb(out.bands[k], sampleRate, f);
+                if (out.activeMask & (1u << k))
+                    db += biquadResponseDb(out.bands[k], sampleRate, f);
             peak = std::max(peak, db);
         }
         totalDb -= std::max(0.0, peak);
     }
     out.preampGain = std::pow(10.0, totalDb / 20.0);
-    out.identity = out.count == 0 && std::abs(totalDb) < 1e-9;
+    out.identity = out.activeMask == 0 && std::abs(totalDb) < 1e-9;
     return out;
 }
 

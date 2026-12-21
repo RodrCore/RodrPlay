@@ -13,7 +13,8 @@ double gainDb(const EqCoeffSet& s) {
 double cascadeDb(const EqCoeffSet& s, double fs, double f) {
     double db = gainDb(s);
     for (std::size_t i = 0; i < s.count; ++i)
-        db += biquadResponseDb(s.bands[i], fs, f);
+        if (s.activeMask & (1u << i))
+            db += biquadResponseDb(s.bands[i], fs, f);
     return db;
 }
 EqSettings one(FilterType t, double f, double g, double q) {
@@ -59,13 +60,13 @@ TEST_CASE("eq: un EQ plano es identidad") {
     s.enabled = true;
     const auto c = makeCoeffSet(s, 48000);
     CHECK(c.identity);
-    CHECK(c.count == 0);
+    CHECK(c.activeMask == 0);
 }
 
 TEST_CASE("eq: pasa bajos y pasa altos siempre cuentan") {
     const auto c = makeCoeffSet(one(FilterType::HighPass, 80, 0, 0.7071), 48000);
     CHECK_FALSE(c.identity);
-    CHECK(c.count == 1);
+    CHECK(c.activeMask == 1);
 }
 
 TEST_CASE("eq: una banda desactivada no cuenta") {
@@ -120,4 +121,15 @@ TEST_CASE("eq: coeficientes finitos con todas las combinaciones extremas") {
                             CHECK(std::isfinite(c.bands[i].a2));
                         }
                     }
+}
+
+TEST_CASE("eq: los coeficientes mantienen la posicion de su banda") {
+    auto s = defaultTenBandEq();
+    s.enabled = true;
+    s.bands[3].gainDb = 6;
+    const auto c = makeCoeffSet(s, 48000);
+    CHECK(c.count == 10);
+    CHECK(c.activeMask == (1u << 3));
+    CHECK(c.bands[2].b0 == 1.0);
+    CHECK(c.bands[3].b0 != 1.0);
 }
