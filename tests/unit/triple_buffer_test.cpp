@@ -67,3 +67,15 @@ TEST_CASE("triple buffer: sin desgarros con productor y consumidor en hilos dist
     producer.join();
     CHECK_FALSE(torn.load());
 }
+
+TEST_CASE("triple buffer: acquire informa si hubo un valor nuevo, sin carreras con hasNew") {
+    TripleBuffer<int> tb(0);
+    bool changed = true;
+    tb.acquire(&changed);
+    CHECK_FALSE(changed);
+    tb.write(5);
+    CHECK(tb.acquire(&changed) == 5);
+    CHECK(changed);
+    tb.acquire(&changed);
+    CHECK_FALSE(changed);
+}

@@ -25,9 +25,18 @@ void EqStage::prepare(unsigned sampleRate, unsigned channels) {
     channels_ = channels;
     rampFrames_ = std::max<std::size_t>(1, static_cast<std::size_t>(0.010 * sampleRate));
     states_.assign(kMaxEqBands * channels, BiquadState{});
-    fresh_ = true;
-    busy_.store(false, std::memory_order_relaxed);
     publish();
+    // Estado inicial de la pista: la cadena no llama a una etapa inactiva, asi
+    // que esto no puede esperar al primer process(). Si el EQ ya esta
+    // encendido arranca sin fundido; si se enciende despues, entra por idle_.
+    const Published& p = pub_.acquire();
+    cur_ = tgt_ = p.set;
+    curMask_ = p.set.activeMask;
+    rampLeft_ = 0;
+    flush_ = false;
+    mix_ = p.active ? 1.0 : 0.0;
+    idle_ = !p.active;
+    busy_.store(!idle_, std::memory_order_relaxed);
 }
 
 void EqStage::zeroStates() {
@@ -36,6 +45,7 @@ void EqStage::zeroStates() {
 
 void EqStage::stepRamp(std::uint16_t procMask) {
     const double k = 1.0 / static_cast<double>(rampLeft_);
+    const bool last = rampLeft_ == 1;
     for (std::size_t i = 0; i < kMaxEqBands; ++i) {
         if (!(procMask & (1u << i)))
             continue;
@@ -46,8 +56,12 @@ void EqStage::stepRamp(std::uint16_t procMask) {
         c.b2 += (t.b2 - c.b2) * k;
         c.a1 += (t.a1 - c.a1) * k;
         c.a2 += (t.a2 - c.a2) * k;
+        if (last)
+            c = t; // llega exacto, sin residuo de redondeo
     }
     cur_.preampGain += (tgt_.preampGain - cur_.preampGain) * k;
+    if (last)
+        cur_.preampGain = tgt_.preampGain;
     --rampLeft_;
 }
 
@@ -55,30 +69,27 @@ void EqStage::process(std::span<double> interleaved, unsigned channels) {
     if (channels == 0 || channels != channels_)
         return;
 
-    const bool changed = pub_.hasNew();
-    const Published& p = pub_.acquire();
+    bool changed = false;
+    const Published& p = pub_.acquire(&changed);
 
-    if (fresh_ || idle_) {
-        if (!fresh_ && !p.active) {
+    if (idle_) {
+        if (!p.active) {
             busy_.store(false, std::memory_order_relaxed);
             return;
         }
-        // Empieza una pista o se enciende desde apagado: estado limpio y
-        // coeficientes directos. Al encender la mezcla sube desde 0; al
-        // empezar una pista ya encendida arranca en 1, sin fundido.
+        // Se enciende desde apagado: estado limpio, coeficientes directos y la
+        // mezcla sube desde 0.
         cur_ = tgt_ = p.set;
         curMask_ = p.set.activeMask;
         zeroStates();
         rampLeft_ = 0;
         flush_ = false;
-        mix_ = fresh_ && p.active ? 1.0 : 0.0;
-        idle_ = !p.active;
-        fresh_ = false;
-        if (idle_) {
-            busy_.store(false, std::memory_order_relaxed);
-            return;
-        }
+        mix_ = 0.0;
+        idle_ = false;
     } else if (p.active && changed) {
+        // Las bandas que dejan de ser objetivo siguen en curMask_ hasta que su
+        // rampa llegue a la identidad y se vacie su estado.
+        curMask_ = static_cast<std::uint16_t>(curMask_ | tgt_.activeMask);
         tgt_ = p.set;
         rampLeft_ = rampFrames_;
         flush_ = false;

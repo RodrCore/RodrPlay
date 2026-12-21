@@ -25,9 +25,14 @@ public:
     }
 
     // Hilo de audio. La referencia es estable hasta el siguiente acquire().
-    const T& acquire() {
-        if (middle_.load(std::memory_order_relaxed) & kNew)
+    // `changed` dice si este acquire recogio un valor nuevo (hasNew() + acquire()
+    // por separado pierde una actualizacion si el productor publica entre medias).
+    const T& acquire(bool* changed = nullptr) {
+        const bool fresh = middle_.load(std::memory_order_relaxed) & kNew;
+        if (fresh)
             front_ = middle_.exchange(front_, std::memory_order_acq_rel) & kIndex;
+        if (changed)
+            *changed = fresh;
         return buf_[front_];
     }
 

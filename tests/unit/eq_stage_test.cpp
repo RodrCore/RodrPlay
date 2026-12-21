@@ -1,3 +1,4 @@
+#include "engine/dsp/DspChain.h"
 #include "engine/dsp/EqStage.h"
 
 #include <algorithm>
@@ -297,4 +298,73 @@ TEST_CASE("EqStage: sin NaN con ruido a fondo de escala y combinaciones extremas
                     for (double v : buf)
                         REQUIRE(std::isfinite(v));
                 }
+}
+
+TEST_CASE("EqStage: encender a traves de la cadena en plena pista entra con fundido") {
+    constexpr unsigned kRate = 48000;
+    DspChain chain;
+    auto owned = std::make_unique<EqStage>();
+    EqStage* eq = owned.get();
+    chain.add(std::move(owned));
+    chain.prepare(kRate, 2);
+    // La cadena no llama a una etapa inactiva: el EQ lleva un rato apagado.
+    std::vector<double> all;
+    auto dry = sine(20032, 2, 1000, kRate);
+    for (std::size_t f = 0; f < 20032; f += 64)
+        chain.process(std::span(dry).subspan(f * 2, 64 * 2), 2);
+    all.insert(all.end(), dry.end() - 2 * 64, dry.end());
+    auto on = oneBand(FilterType::Peak, 1000, 12, 1.0);
+    on.autoHeadroom = true;
+    eq->setSettings(on);
+    auto buf = sine(4032, 2, 1000, kRate, 0.25, -1, 20032);
+    for (std::size_t f = 0; f < 4032; f += 64)
+        chain.process(std::span(buf).subspan(f * 2, 64 * 2), 2);
+    all.insert(all.end(), buf.begin(), buf.end());
+    const double drySlope = 0.25 * 2.0 * std::numbers::pi * 1000.0 / kRate;
+    CHECK(maxStep(all, 2, 0) < 1.5 * drySlope);
+}
+
+TEST_CASE("EqStage: una banda que entra y sale antes de terminar la rampa no hace saltos") {
+    constexpr unsigned kRate = 48000;
+    constexpr double kF = 100.0; // grave: la segunda diferencia de la senal es minuscula
+    EqSettings base = defaultTenBandEq();
+    base.enabled = true;
+    base.autoHeadroom = false;
+    base.bands[3] = {FilterType::Peak, kF, 6.0, 1.0, true}; // siempre activa
+    EqStage st;
+    st.setSettings(base);
+    st.prepare(kRate, 2);
+    auto warm = sine(20000, 2, kF, kRate);
+    runBlocks(st, warm, 2);
+
+    std::vector<double> all(warm.end() - 3 * 2, warm.end());
+    std::size_t at = 20000;
+    auto step = [&](std::size_t frames) {
+        auto b = sine(frames, 2, kF, kRate, 0.25, -1, at);
+        runBlocks(st, b, 2, 16);
+        all.insert(all.end(), b.begin(), b.end());
+        at += frames;
+    };
+    for (int i = 0; i < 6; ++i) { // sube y baja la banda 6 mas rapido que la rampa
+        auto s = base;
+        s.bands[6] = {FilterType::Peak, kF, 12.0, 1.0, true};
+        st.setSettings(s);
+        step(48);
+        st.setSettings(base);
+        step(48);
+    }
+    step(4000);
+    double maxSecond = 0;
+    for (std::size_t f = 2; f < all.size() / 2; ++f)
+        maxSecond =
+            std::max(maxSecond, std::abs(all[f * 2] - 2 * all[(f - 1) * 2] + all[(f - 2) * 2]));
+    CHECK(maxSecond < 3e-4); // sin el arreglo: 1,5e-3
+
+    // Y al final suena solo la banda 3: sin restos de la banda que paso.
+    auto tail = sine(20000, 2, kF, kRate, 0.25, -1, at);
+    runBlocks(st, tail, 2);
+    const double expected =
+        biquadResponseDb(designBiquad(FilterType::Peak, kRate, kF, 6.0, 1.0), kRate, kF);
+    CHECK(std::abs(rmsDb(tail, 2, 0, 0) - rmsDb(sine(20000, 2, kF, kRate), 2, 0, 0) - expected) <
+          0.1);
 }

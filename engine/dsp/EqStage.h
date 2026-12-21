@@ -57,7 +57,6 @@ private:
     std::size_t rampLeft_ = 0;
     double mix_ = 0.0; // 0 = seco, 1 = procesado
     bool idle_ = true;
-    bool fresh_ = true;
     bool flush_ = false;
     std::atomic<bool> busy_{false};
 };
