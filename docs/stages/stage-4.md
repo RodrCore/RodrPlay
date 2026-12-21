@@ -35,8 +35,8 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
 - [x] Con todo el DSP apagado, las pruebas bit-exact siguen pasando: la salida es idéntica a la de la Etapa 3. (Parte A, CI en verde.)
 - [x] Cadena reordenable: una prueba confirma que cambiar el orden cambia el resultado como se espera, y el test de reservas de memoria pasa con la cadena activa y cambiando parámetros en caliente. (Parte A; el test de reservas se comprobó inyectando una reserva a propósito.)
 - [x] Dithering verificado con pruebas: se aplica solo al reducir profundidad de bits, nunca en bit-perfect. (Parte A.)
-- [ ] EQ: la respuesta en frecuencia medida de cada tipo de filtro coincide con la teórica (±0.1 dB).
-- [ ] EQ confirmado al oído en Linux, Windows y Android, con los ajustes conservados al reiniciar la app.
+- [x] EQ: la respuesta en frecuencia medida de cada tipo de filtro coincide con la teórica (±0.1 dB). (Parte B: `EqStage` medido con senoides a 44,1, 48 y 96 kHz, filtro por filtro y con la cascada de 10 bandas.)
+- [ ] EQ confirmado al oído en Linux, Windows y Android, con los ajustes conservados al reiniciar la app. (Código listo en la parte B; falta escucharlo: ver "Qué escuchar" en las notas.)
 - [ ] ReplayGain: pruebas con archivos de referencia etiquetados (FLAC, MP3, M4A), en los modos pista y álbum, y sin recorte cuando la protección está activa.
 - [ ] Sin chasquido al pausar y reanudar, confirmado al oído en modo exclusivo.
 - [ ] DSF y DFF: pruebas de decodificación con archivos de referencia (generados por un script, FFmpeg no codifica DSD) y reproducción en PCM confirmada al oído en Linux y Android.
@@ -69,3 +69,20 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
   | 44,1 → 192 kHz | 0,5 | 0,70 % | 0,26 % | 1,1 ms / 0,35 ms |
 
   El procesamiento corre entre 100 y 207 veces más rápido que el tiempo real; la latencia del resampler es la misma que en Linux (16,5 ms y 13,9 ms). Cada llamada procesa un bloque de 4096 frames (93 ms de audio a 44,1 kHz), así que la peor llamada medida, 5 ms, usa un 5 % del tiempo del bloque. El teléfono gasta unas 3 veces la CPU del portátil de desarrollo, y aun así queda muy por debajo del límite. La cifra con la cadena completa (EQ) queda para la parte B.
+
+- 2026-12-21 — **Parte B: EQ paramétrico** (`engine/dsp/EqStage`, ADR-004). Cumplido con pruebas: respuesta en frecuencia ±0,1 dB, sin saltos al encender, apagar y mover (comprobado con mutaciones), EQ apagado o plano = bytes intactos y bit-perfect, sin reservas en el hilo de audio con ajustes cambiando en caliente, ajustes en archivo versionado (un archivo roto se aparta, no se pisa).
+
+  **CPU con la cadena completa, Linux** (i7-1255U, Release, 10 bandas activas ±6 dB, volumen 0,5, 30 s de audio; `benchmarks/pipeline_bench --eq-bands 10`):
+
+  | fuente → salida | resample CPU | dsp CPU (EQ + volumen + dithering) | peor llamada dsp |
+  |---|---|---|---|
+  | 44,1 → 192 kHz | 0,14 % | 1,16 % | 1,6 ms (1,7 % del bloque de 93 ms) |
+  | 96 → 192 kHz | 0,10 % | 1,20 % | 0,7 ms |
+
+  La cadena cuesta unas 8 veces lo que costaba sin EQ (0,16 %), pero sigue por debajo del 1,2 % de un núcleo. **Pendiente: la misma medida en el teléfono**, que no estaba conectado al terminar esta parte; el binario Android sale de `build-android-release/benchmarks/pipeline_bench` y se mide con los mismos comandos que la línea base. El criterio (menos del 10 % del bloque con la cadena completa a 192 kHz en el teléfono) no se marca hasta tener ese número; con el factor 3 entre portátil y teléfono observado en la línea base se espera un 3-4 %.
+
+  **UI y verificación pendientes:**
+  - Android: el APK de depuración compila con el panel del ecualizador, pero no se instaló en el teléfono (desconectado). Falta comprobar en el aparato que el estado cambia a "No bit-perfect: procesamiento de señal activo" al activar el EQ, que vuelve al apagarlo y que las ganancias se conservan al reiniciar.
+  - Linux y Windows: no hay interfaz de escritorio (se decide con la Etapa 8). Se prueba con `play_file_alsa archivo --eq tools/eq-presets/bass-boost.eq` y `play_file_wasapi` (opción añadida, no compilada aquí: Windows no se puede construir desde esta máquina). Con el programa de Linux se comprobó que los tres presets cargan y que el estado dice "procesamiento de señal activo" solo cuando el preset hace algo.
+
+  **Qué escuchar** (con `tools/eq-presets/`): (1) encender y apagar el EQ en plena canción: sin clics; (2) mover una banda en Android: sin zumbidos ni saltos; (3) `bass-boost.eq` con graves fuertes: sin distorsión; (4) pausar y reanudar con el EQ activo.
