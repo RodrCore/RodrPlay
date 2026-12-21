@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QStandardPaths>
+#include <algorithm>
 #include <utility>
 
 namespace rodrplay::ui {
@@ -11,7 +12,8 @@ constexpr int kPositionPollMs = 200;
 const QStringList kSupportedExtensions = {"*.wav", "*.mp3", "*.flac", "*.m4a", "*.aac"};
 } // namespace
 
-PlayerViewModel::PlayerViewModel(core::PlayerController::OutputFactory outputFactory, QObject* parent)
+PlayerViewModel::PlayerViewModel(core::PlayerController::OutputFactory outputFactory,
+                                 QObject* parent)
     : QObject(parent), controller_(std::move(outputFactory)) {
     connect(&positionTimer_, &QTimer::timeout, this, &PlayerViewModel::positionChanged);
     // El pipeline puede detenerse solo (fin de pista, dispositivo perdido): la UI lo sigue.
@@ -26,6 +28,9 @@ PlayerViewModel::PlayerViewModel(core::PlayerController::OutputFactory outputFac
         }
     });
     positionTimer_.start(kPositionPollMs);
+    controller_.setEqPath(QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation))
+                              .filePath("eq.cfg")
+                              .toStdString());
     refreshFiles();
 }
 
@@ -54,7 +59,8 @@ void PlayerViewModel::playFile(const QString& fileName) {
 }
 
 StatusText PlayerViewModel::statusText() const {
-    return describeStatus(controller_.playbackStatus(), !currentFile_.isEmpty(), controller_.deviceLost());
+    return describeStatus(controller_.playbackStatus(), !currentFile_.isEmpty(),
+                          controller_.deviceLost());
 }
 
 QString PlayerViewModel::qualityHeadline() const {
@@ -71,6 +77,59 @@ QString PlayerViewModel::volumeHint() const {
 
 bool PlayerViewModel::bitPerfect() const {
     return controller_.playbackStatus().bitPerfect;
+}
+
+bool PlayerViewModel::volumeEnabled() const {
+    const auto status = controller_.playbackStatus();
+    return !status.bitPerfect && !status.volumeIgnored;
+}
+
+void PlayerViewModel::applyEq(const engine::EqSettings& settings) {
+    controller_.setEqSettings(settings);
+    emit eqChanged();
+    emit statusChanged();
+    // El fundido de 10 ms al apagar o encender termina un instante despues:
+    // el estado (bit-perfect o no) se vuelve a leer entonces.
+    QTimer::singleShot(100, this, &PlayerViewModel::statusChanged);
+}
+
+void PlayerViewModel::setEqEnabled(bool enabled) {
+    auto settings = controller_.eqSettings();
+    settings.enabled = enabled;
+    applyEq(settings);
+}
+
+QVariantList PlayerViewModel::eqGains() const {
+    const auto bands = controller_.eqSettings().bands;
+    QVariantList gains;
+    for (std::size_t i = 0; i < engine::kMaxEqBands; ++i) {
+        gains.append(i < bands.size() ? bands[i].gainDb : 0.0);
+    }
+    return gains;
+}
+
+QStringList PlayerViewModel::eqLabels() const {
+    return {"31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"};
+}
+
+void PlayerViewModel::setEqGain(int band, qreal db) {
+    if (band < 0 || band >= static_cast<int>(engine::kMaxEqBands)) {
+        return;
+    }
+    auto settings = controller_.eqSettings();
+    // Un archivo con menos bandas que la UI: se completan con las de fabrica.
+    const auto defaults = engine::defaultTenBandEq();
+    while (settings.bands.size() <= static_cast<std::size_t>(band)) {
+        settings.bands.push_back(defaults.bands[settings.bands.size()]);
+    }
+    settings.bands[static_cast<std::size_t>(band)].gainDb = std::clamp(db, -12.0, 12.0);
+    applyEq(settings);
+}
+
+void PlayerViewModel::resetEq() {
+    auto settings = engine::defaultTenBandEq();
+    settings.enabled = controller_.eqSettings().enabled;
+    applyEq(settings);
 }
 
 void PlayerViewModel::setVolume(qreal linear) {

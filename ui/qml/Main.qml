@@ -100,6 +100,62 @@ ApplicationWindow {
             }
         }
 
+        // Ecualizador (Etapa 4): 10 bandas de una octava, +-12 dB. Frecuencia,
+        // Q y tipo de filtro se editan en eq.cfg (ver docs/stages/stage-4.md).
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 2
+
+            RowLayout {
+                Layout.fillWidth: true
+                Switch {
+                    id: eqSwitch
+                    text: "Ecualizador"
+                    checked: playerViewModel.eqEnabled
+                    onToggled: playerViewModel.eqEnabled = checked
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: eqPanel.visible ? "Ocultar" : "Mostrar"
+                    onClicked: eqPanel.visible = !eqPanel.visible
+                }
+                Button {
+                    text: "Restablecer"
+                    onClicked: playerViewModel.resetEq()
+                }
+            }
+
+            RowLayout {
+                id: eqPanel
+                visible: false
+                Layout.fillWidth: true
+                spacing: 0
+
+                Repeater {
+                    model: playerViewModel.eqLabels
+                    delegate: ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Slider {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredHeight: 120
+                            orientation: Qt.Vertical
+                            from: -12
+                            to: 12
+                            stepSize: 0.5
+                            value: playerViewModel.eqGains[index]
+                            onMoved: playerViewModel.setEqGain(index, value)
+                        }
+                        Label {
+                            Layout.alignment: Qt.AlignHCenter
+                            font.pixelSize: 10
+                            text: modelData
+                        }
+                    }
+                }
+            }
+        }
+
         ListView {
             Layout.fillWidth: true
             Layout.fillHeight: true

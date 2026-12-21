@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantList>
 #include <memory>
 
 #include "core/playback/PlayerController.h"
@@ -28,9 +29,14 @@ class PlayerViewModel : public QObject {
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool volumeEnabled READ volumeEnabled NOTIFY statusChanged)
     Q_PROPERTY(QString volumeHint READ volumeHint NOTIFY statusChanged)
+    // Ecualizador (Etapa 4): 10 bandas de una octava, ganancia en dB.
+    Q_PROPERTY(bool eqEnabled READ eqEnabled WRITE setEqEnabled NOTIFY eqChanged)
+    Q_PROPERTY(QVariantList eqGains READ eqGains NOTIFY eqChanged)
+    Q_PROPERTY(QStringList eqLabels READ eqLabels CONSTANT)
 
 public:
-    explicit PlayerViewModel(core::PlayerController::OutputFactory outputFactory, QObject* parent = nullptr);
+    explicit PlayerViewModel(core::PlayerController::OutputFactory outputFactory,
+                             QObject* parent = nullptr);
 
     bool isPlaying() const;
     QString currentFile() const { return currentFile_; }
@@ -42,9 +48,16 @@ public:
     bool bitPerfect() const;
     qreal volume() const { return controller_.volume(); }
     void setVolume(qreal linear);
-    bool volumeEnabled() const { return !bitPerfect(); }
+    bool volumeEnabled() const;
     QString volumeHint() const;
 
+    bool eqEnabled() const { return controller_.eqSettings().enabled; }
+    void setEqEnabled(bool enabled);
+    QVariantList eqGains() const;
+    QStringList eqLabels() const;
+
+    Q_INVOKABLE void setEqGain(int band, qreal db);
+    Q_INVOKABLE void resetEq();
     Q_INVOKABLE void refreshFiles();
     Q_INVOKABLE void playFile(const QString& fileName);
     Q_INVOKABLE void togglePlayPause();
@@ -58,9 +71,11 @@ signals:
     void filesChanged();
     void statusChanged();
     void volumeChanged();
+    void eqChanged();
 
 private:
     StatusText statusText() const;
+    void applyEq(const engine::EqSettings& settings);
 
     QString mediaDir() const;
 
