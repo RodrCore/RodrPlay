@@ -95,3 +95,13 @@ TEST_CASE("texto de estado: DSP activo se explica como motivo") {
     CHECK(contains(text.detail, "procesamiento"));
     CHECK(text.volumeHint.empty()); // el volumen de la app funciona
 }
+
+TEST_CASE(
+    "texto de estado: DSP activo sobre un camino exacto avisa que el volumen es del sistema") {
+    PlaybackStatus s = bitPerfectStatus();
+    s.bitPerfect = false;
+    s.dspActive = true;
+    s.volumeIgnored = true;
+    const auto text = describeStatus(s, /*hasTrack=*/true);
+    CHECK(contains(text.volumeHint, "sistema"));
+}

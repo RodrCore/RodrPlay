@@ -140,15 +140,29 @@ TEST_CASE("dsp: etapa activa en exclusivo cambia la senal y quita bit-perfect") 
     CHECK(anyDifferent);
 }
 
-TEST_CASE("dsp: con DSP activo en exclusivo el volumen actua (ya no es bit-perfect)") {
+TEST_CASE("dsp: el volumen sigue ignorado en bit-perfect aunque haya DSP activo") {
+    // Un volumen olvidado de otra pista no debe aplicarse de golpe al activar
+    // el DSP (salto de nivel): el camino exacto manda hasta que no lo es.
     Rig rig(0.5);
     const auto at100 = captureRamp(kExclusiveCapable, rig.chain, 1.0f);
     const auto at0 = captureRamp(kExclusiveCapable, rig.chain, 0.0f);
-    CHECK(at0 != at100);
-    // Tras la rampa inicial, volumen 0 es silencio digital.
-    for (std::size_t i = 20000; i < 20400; ++i) {
-        CHECK(sampleAt(at0, i) == 0);
+    CHECK(at0 == at100);
+}
+
+TEST_CASE("dsp: el estado dice que el volumen de la app no actua en un camino exacto") {
+    Rig rig(0.5);
+    {
+        RealtimePipeline exact;
+        exact.setDspChain(rig.chain);
+        exact.configure(std::make_unique<RampDecoder>(100),
+                        std::make_unique<PathOutput>(kExclusiveCapable));
+        CHECK(exact.status().dspActive);
+        CHECK(exact.status().volumeIgnored);
     }
+    RealtimePipeline shared;
+    shared.setDspChain(rig.chain);
+    shared.configure(std::make_unique<RampDecoder>(100), std::make_unique<PathOutput>(kShared));
+    CHECK_FALSE(shared.status().volumeIgnored);
 }
 
 TEST_CASE("dsp: sin DSP activo en exclusivo el volumen sigue ignorado (bit-perfect)") {

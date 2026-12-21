@@ -109,6 +109,7 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder,
     status_.bitPerfect = path.exclusive && path.bitPerfectCapable && !status_.resampled &&
                          !status_.monoDuplicated && !status_.bitDepthReduced;
     baseBitPerfect_ = status_.bitPerfect;
+    status_.volumeIgnored = baseBitPerfect_;
     dspUsable_ = isDspFormat(fmt.sampleFormat);
 
     bytesPerFrame_ = sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
@@ -268,9 +269,9 @@ void RealtimePipeline::applyDsp(std::span<std::byte> data) {
         return;
     }
     const bool chainOn = chain_ && chain_->isActive();
-    // El volumen solo actua si la senal no es bit-perfect: sin camino exacto, o
-    // con una etapa activa (entonces ya se procesa y el estado lo dice).
-    const bool volumeOn = (!baseBitPerfect_ || chainOn) && volume_.isActive();
+    // El volumen no actua en un camino exacto aunque haya una etapa activa: un
+    // volumen olvidado de otra pista se aplicaria de golpe al activar el DSP.
+    const bool volumeOn = !baseBitPerfect_ && volume_.isActive();
     if (!chainOn && !volumeOn) {
         return;
     }

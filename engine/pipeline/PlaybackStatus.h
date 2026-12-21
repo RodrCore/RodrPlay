@@ -28,6 +28,10 @@ struct PlaybackStatus {
     // cualquier momento); con el volumen de la app no cuenta (ver setVolume).
     bool dspActive = false;
 
+    // El volumen de la app no actua porque el camino de salida es exacto (el
+    // sistema o el DAC mandan), aunque una etapa DSP lo haga no-bit-perfect.
+    bool volumeIgnored = false;
+
     bool exclusive = false; // el dispositivo se abrio en modo exclusivo
     AudioFormat source{};   // formato del archivo
     AudioFormat output{};   // formato entregado al dispositivo

@@ -60,6 +60,9 @@ inline StatusText describeStatus(const engine::PlaybackStatus& status, bool hasT
     if (status.dspActive) {
         addReason("procesamiento de señal activo (ecualizador o efectos)");
     }
+    if (status.volumeIgnored) {
+        text.volumeHint = "Volumen controlado por el sistema o el DAC (la salida es exclusiva)";
+    }
     return text;
 }
 
