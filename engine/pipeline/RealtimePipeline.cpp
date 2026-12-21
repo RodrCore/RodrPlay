@@ -354,9 +354,12 @@ void RealtimePipeline::audioLoop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
-        const std::size_t bytesRead = ring_->read(std::span<std::byte>(audioChunk_));
+        const std::size_t bytesRead =
+            ring_->readFrames(std::span<std::byte>(audioChunk_), bytesPerFrame_);
         if (bytesRead == 0) {
-            if (endOfStream_.load(std::memory_order_acquire) && ring_->availableToRead() == 0) {
+            // Un resto menor que un frame al terminar la pista no es audio: se descarta.
+            if (endOfStream_.load(std::memory_order_acquire) &&
+                ring_->availableToRead() < bytesPerFrame_) {
                 if (resampler_) {
                     // Fin de pista: lo que el filtro de libsoxr aun retiene
                     // (la latencia del filtro) tambien es audio de la pista.

@@ -289,3 +289,101 @@ TEST_CASE("metricas: sin resampler y sin DSP activo esas etapas no cuentan") {
     CHECK(m.resample.calls == 0);
     CHECK(m.dsp.calls == 0);
 }
+
+namespace {
+
+// Fuente multicanal S16 que entrega trozos de largo irregular, siempre en
+// frames enteros, sin esperar: el ring se llena y se vacia a saltos.
+class WholeFrameDecoder final : public Decoder {
+public:
+    WholeFrameDecoder(unsigned channels, std::size_t frames)
+        : channels_(channels), total_(frames) {}
+    bool open(const std::string&) override { return true; }
+    AudioFormat format() const override {
+        return {48000, static_cast<std::uint16_t>(channels_), SampleFormat::PCM_S16};
+    }
+    std::size_t decode(std::span<std::byte> out) override {
+        const std::size_t frameBytes = channels_ * 2;
+        std::size_t frames =
+            1 + (state_ = state_ * 1664525u + 1013904223u) % (out.size() / frameBytes);
+        frames = std::min(frames, total_ - produced_);
+        std::memset(out.data(), 0x11, frames * frameBytes);
+        produced_ += frames;
+        return frames * frameBytes;
+    }
+    bool seek(std::uint64_t) override { return true; }
+    std::uint64_t totalFrames() const override { return total_; }
+    void close() override {}
+
+private:
+    unsigned channels_;
+    std::size_t total_;
+    std::size_t produced_ = 0;
+    std::uint32_t state_ = 12345;
+};
+
+// Anota si algun trozo llega a mitad de frame (filtros por canal se desalinearian).
+class AlignmentStage final : public DspStage {
+public:
+    void prepare(unsigned, unsigned) override {}
+    void process(std::span<double> data, unsigned channels) override {
+        if (data.size() % channels != 0) {
+            misaligned = true;
+        }
+        for (auto& s : data) {
+            s *= 0.5;
+        }
+    }
+    bool isActive() const override { return true; }
+    std::atomic<bool> misaligned{false};
+};
+
+// La primera escritura tarda: el ring se llena (con una escritura parcial
+// pendiente) y luego el hilo de audio lo vacia de golpe, hasta quedarse con un
+// resto que no es multiplo de frame.
+class StallingOutput final : public AudioOutput {
+public:
+    AudioOutputCapabilities queryCapabilities() const override { return {}; }
+    bool open(const AudioFormat& f, bool) override {
+        format_ = f;
+        return true;
+    }
+    std::size_t write(std::span<const std::byte> frames) override {
+        if (!stalled_) {
+            stalled_ = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        }
+        return frames.size();
+    }
+    AudioFormat format() const override { return format_; }
+    void close() override {}
+
+private:
+    AudioFormat format_{};
+    bool stalled_ = false;
+};
+
+} // namespace
+
+TEST_CASE("dsp: el hilo de audio recibe siempre frames enteros (3, 5 y 6 canales)") {
+    for (const unsigned channels : {1u, 3u, 5u, 6u}) {
+        auto chain = std::make_shared<DspChain>();
+        auto stageOwned = std::make_unique<AlignmentStage>();
+        AlignmentStage* stage = stageOwned.get();
+        chain->add(std::move(stageOwned));
+        constexpr std::size_t kFrames = 150000;
+        RealtimePipeline pipeline;
+        pipeline.setDspChain(chain);
+        pipeline.configure(std::make_unique<WholeFrameDecoder>(channels, kFrames),
+                           std::make_unique<StallingOutput>());
+        pipeline.start();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (pipeline.framesPlayed() < kFrames && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        pipeline.stop();
+        INFO("canales " << channels);
+        CHECK(pipeline.framesPlayed() == kFrames);
+        CHECK_FALSE(stage->misaligned.load());
+    }
+}

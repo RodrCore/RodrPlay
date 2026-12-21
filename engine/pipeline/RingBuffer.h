@@ -38,6 +38,18 @@ public:
         return toRead;
     }
 
+    // Como read(), pero solo entrega frames enteros: lo que sobra de un frame
+    // partido se queda en el ring hasta que llegue completo. Los filtros por
+    // canal (EQ) necesitan que cada trozo empiece en el canal 0.
+    std::size_t readFrames(std::span<std::byte> out, std::size_t bytesPerFrame) {
+        const std::size_t whole =
+            bytesPerFrame == 0 ? 0 : out.size() / bytesPerFrame * bytesPerFrame;
+        const std::size_t avail = availableToRead();
+        const std::size_t want =
+            std::min(whole, bytesPerFrame == 0 ? 0 : avail / bytesPerFrame * bytesPerFrame);
+        return read(out.first(want));
+    }
+
     std::size_t availableToRead() const {
         return writePos_.load(std::memory_order_acquire) - readPos_.load(std::memory_order_relaxed);
     }
