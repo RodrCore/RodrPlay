@@ -32,9 +32,9 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
 ## Criterio de salida
 
 - [x] CI corriendo en GitHub, con las pruebas bit-exact, **antes** del primer cambio en el pipeline. (2026-12-15, commit `2ef299c`.)
-- [ ] Con todo el DSP apagado, las pruebas bit-exact siguen pasando: la salida es idéntica a la de la Etapa 3.
-- [ ] Cadena reordenable: una prueba confirma que cambiar el orden cambia el resultado como se espera, y el test de reservas de memoria pasa con la cadena activa y cambiando parámetros en caliente.
-- [ ] Dithering verificado con pruebas: se aplica solo al reducir profundidad de bits, nunca en bit-perfect.
+- [x] Con todo el DSP apagado, las pruebas bit-exact siguen pasando: la salida es idéntica a la de la Etapa 3. (Parte A, CI en verde.)
+- [x] Cadena reordenable: una prueba confirma que cambiar el orden cambia el resultado como se espera, y el test de reservas de memoria pasa con la cadena activa y cambiando parámetros en caliente. (Parte A; el test de reservas se comprobó inyectando una reserva a propósito.)
+- [x] Dithering verificado con pruebas: se aplica solo al reducir profundidad de bits, nunca en bit-perfect. (Parte A.)
 - [ ] EQ: la respuesta en frecuencia medida de cada tipo de filtro coincide con la teórica (±0.1 dB).
 - [ ] EQ confirmado al oído en Linux, Windows y Android, con los ajustes conservados al reiniciar la app.
 - [ ] ReplayGain: pruebas con archivos de referencia etiquetados (FLAC, MP3, M4A), en los modos pista y álbum, y sin recorte cuando la protección está activa.
