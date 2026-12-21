@@ -11,6 +11,7 @@ add_library(rodrplay_engine STATIC
     dsp/PcmDouble.cpp
     dsp/DspChain.cpp
     dsp/Biquad.cpp
+    dsp/EqSettings.cpp
 )
 target_include_directories(rodrplay_engine PUBLIC ${CMAKE_SOURCE_DIR})
 target_compile_features(rodrplay_engine PUBLIC cxx_std_20)

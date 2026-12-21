@@ -26,6 +26,7 @@ add_executable(engine_tests
     ring_buffer_test.cpp
     triple_buffer_test.cpp
     biquad_test.cpp
+    eq_settings_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)
 target_compile_definitions(engine_tests PRIVATE
