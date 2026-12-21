@@ -56,4 +56,16 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
   | 96 kHz nativo | 0,5 | — | 0,11 % | — |
   | 44,1 → 192 kHz | 0,5 | 0,31 % | 0,29 % | 13,9 ms (2670 frames de salida) |
 
-  La latencia del resampler está medida en frames de salida y aquí se da también en milisegundos (el banco imprime ambas). Decodificación sintética: 0,01 %. El procesamiento corre unos 160–330 veces más rápido que el tiempo real. Los números varían unas décimas de punto entre corridas. **Android sin medir:** no había teléfono conectado por adb; el banco sí compila para arm64 (API 26). Pendiente: copiar `pipeline_bench` a `/data/local/tmp`, ejecutarlo con los mismos parámetros y anotar la tabla. La cifra de la cadena completa a 192 kHz queda para la parte B (EQ).
+  La latencia del resampler está medida en frames de salida y aquí se da también en milisegundos (el banco imprime ambas). Decodificación sintética: 0,01 %. El procesamiento corre unos 160–330 veces más rápido que el tiempo real. Los números varían unas décimas de punto entre corridas. La cifra de la cadena completa a 192 kHz queda para la parte B (EQ).
+
+- 2026-12-21 — **Línea base de CPU y latencia, Android** (POCO X6 Pro, Android 16, arm64; binario Release de `benchmarks/pipeline_bench` ejecutado con adb desde `/data/local/tmp`, mismos parámetros que en Linux, 60 s de audio, batería al 100 % y 36,5 °C; el gobernador de CPU no es legible sin root). Es el mismo código, sin dispositivo de audio.
+
+  | fuente → salida | volumen | resample CPU | dsp CPU | peor llamada (resample / dsp) |
+  |---|---|---|---|---|
+  | 44,1 → 96 kHz | 1,0 (DSP apagado) | 0,45 % | — | 2,7 ms / — |
+  | 44,1 → 96 kHz | 0,5 | 0,44 % | 0,14 % | 5,0 ms / 1,5 ms |
+  | 96 kHz nativo | 1,0 (DSP apagado) | — | — | — |
+  | 96 kHz nativo | 0,5 | — | 0,36 % | — / 1,1 ms |
+  | 44,1 → 192 kHz | 0,5 | 0,70 % | 0,26 % | 1,1 ms / 0,35 ms |
+
+  El procesamiento corre entre 100 y 207 veces más rápido que el tiempo real; la latencia del resampler es la misma que en Linux (16,5 ms y 13,9 ms). Cada llamada procesa un bloque de 4096 frames (93 ms de audio a 44,1 kHz), así que la peor llamada medida, 5 ms, usa un 5 % del tiempo del bloque. El teléfono gasta unas 3 veces la CPU del portátil de desarrollo, y aun así queda muy por debajo del límite. La cifra con la cadena completa (EQ) queda para la parte B.
