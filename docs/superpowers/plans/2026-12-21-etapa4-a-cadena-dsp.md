@@ -32,7 +32,7 @@
 
 ---
 
-### Tarea 1: Conversión PCM↔double y cuantizador con dithering
+### Task 1: Conversión PCM↔double y cuantizador con dithering
 
 **Archivos:**
 - Crear: `engine/dsp/PcmDouble.h`, `engine/dsp/PcmDouble.cpp`
@@ -66,7 +66,7 @@
 
 ---
 
-### Tarea 2: Etapas y cadena DSP reordenable
+### Task 2: Etapas y cadena DSP reordenable
 
 **Archivos:**
 - Crear: `engine/dsp/DspStage.h`, `engine/dsp/DspChain.h`, `engine/dsp/DspChain.cpp`
@@ -95,7 +95,7 @@
 
 ---
 
-### Tarea 3: Volumen en coma flotante (sustituye a `Gain.h`)
+### Task 3: Volumen en coma flotante (sustituye a `Gain.h`)
 
 **Archivos:**
 - Crear: `engine/dsp/VolumeStage.h` (solo header)
@@ -120,7 +120,7 @@
 
 ---
 
-### Tarea 4: Integración en el pipeline
+### Task 4: Integración en el pipeline
 
 **Archivos:**
 - Modificar: `engine/pipeline/Pipeline.h`, `engine/pipeline/RealtimePipeline.h`, `engine/pipeline/RealtimePipeline.cpp`, `engine/pipeline/PlaybackStatus.h`
@@ -157,7 +157,7 @@
 
 ---
 
-### Tarea 5: Métricas de CPU y latencia por etapa
+### Task 5: Métricas de CPU y latencia por etapa
 
 **Archivos:**
 - Crear: `engine/pipeline/StageMetrics.h` (header-only)
@@ -184,7 +184,7 @@
 
 ---
 
-### Tarea 6: Cero reservas en el hilo de audio con la cadena activa
+### Task 6: Cero reservas en el hilo de audio con la cadena activa
 
 **Archivos:**
 - Modificar: `tests/unit/realtime_pipeline_alloc_test.cpp` (solo glibc)
@@ -198,7 +198,7 @@
 
 ---
 
-### Tarea 7: Estado en la UI y cadena propiedad del controlador
+### Task 7: Estado en la UI y cadena propiedad del controlador
 
 **Archivos:**
 - Modificar: `ui/viewmodels/StatusText.h`, `tests/unit/status_text_test.cpp`, `core/playback/PlayerController.h`, `core/playback/PlayerController.cpp`
@@ -215,7 +215,7 @@
 
 ---
 
-### Tarea 8: Banco de pruebas de CPU y latencia (línea base)
+### Task 8: Banco de pruebas de CPU y latencia (línea base)
 
 **Archivos:**
 - Crear: `benchmarks/pipeline_bench.cpp`, `benchmarks/CMakeLists.txt` (quitar `benchmarks/.gitkeep`)
