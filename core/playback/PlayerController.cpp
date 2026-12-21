@@ -3,12 +3,18 @@
 #include <algorithm>
 #include <utility>
 
+#include "core/storage/EqSettingsStore.h"
 #include "engine/decoder/FFmpegDecoder.h"
 #include "engine/decoder/WavDecoder.h"
 
 namespace rodrplay::core {
 
-PlayerController::PlayerController(OutputFactory outputFactory) : outputFactory_(std::move(outputFactory)) {}
+PlayerController::PlayerController(OutputFactory outputFactory)
+    : outputFactory_(std::move(outputFactory)) {
+    auto eq = std::make_unique<engine::EqStage>();
+    eq_ = eq.get();
+    dspChain_->add(std::move(eq));
+}
 
 PlayerController::~PlayerController() {
     stop();
@@ -86,6 +92,21 @@ std::uint64_t PlayerController::framesPlayed() const {
 
 engine::PlaybackStatus PlayerController::playbackStatus() const {
     return pipeline_ ? pipeline_->status() : engine::PlaybackStatus{};
+}
+
+void PlayerController::setEqPath(std::filesystem::path path) {
+    eqPath_ = std::move(path);
+    engine::EqSettings loaded;
+    if (loadEq(eqPath_, loaded) == EqLoad::Ok) {
+        eq_->setSettings(loaded);
+    }
+}
+
+void PlayerController::setEqSettings(const engine::EqSettings& settings) {
+    eq_->setSettings(settings);
+    if (!eqPath_.empty()) {
+        saveEq(eqPath_, eq_->settings());
+    }
 }
 
 void PlayerController::setVolume(float linear) {

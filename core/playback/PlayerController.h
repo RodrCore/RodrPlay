@@ -1,10 +1,13 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
 
 #include "engine/dsp/DspChain.h"
+#include "engine/dsp/EqSettings.h"
+#include "engine/dsp/EqStage.h"
 #include "engine/format/AudioFormat.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
@@ -48,6 +51,13 @@ public:
     // para que sus ajustes sobrevivan entre pistas (cada pista crea un pipeline).
     std::shared_ptr<engine::DspChain> dspChain() const { return dspChain_; }
 
+    // Ecualizador: archivo donde se guardan los ajustes (carga el que haya; si
+    // no se entiende lo aparta como "<ruta>.invalid" y deja el EQ por defecto).
+    void setEqPath(std::filesystem::path path);
+    engine::EqSettings eqSettings() const { return eq_->settings(); }
+    // Aplica en caliente y guarda si hay ruta.
+    void setEqSettings(const engine::EqSettings& settings);
+
 private:
     static std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path);
 
@@ -58,6 +68,8 @@ private:
     bool paused_ = false;
     float volume_ = 1.0f;
     std::shared_ptr<engine::DspChain> dspChain_ = std::make_shared<engine::DspChain>();
+    engine::EqStage* eq_ = nullptr; // propiedad de dspChain_
+    std::filesystem::path eqPath_;
 };
 
 } // namespace rodrplay::core
