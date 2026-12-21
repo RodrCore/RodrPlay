@@ -182,3 +182,18 @@ TEST_CASE("PcmDouble: NaN sale como silencio en todos los formatos") {
         CHECK(v == 0.0f);
     }
 }
+
+TEST_CASE("PcmDouble: un cero exacto entre muestras no nulas tambien recibe dithering") {
+    // Cruces por cero dentro de un pasaje real: el ruido TPDF debe ser continuo,
+    // no apagarse en las muestras que valen justo 0.
+    std::vector<double> in(20000);
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        in[i] = i % 2 == 0 ? 0.0 : 1e-9;
+    }
+    const auto out = fromBytes<std::int16_t>(quantizeDoubles(in, SampleFormat::PCM_S16, 0));
+    int nonZeroAtZeros = 0;
+    for (std::size_t i = 0; i < in.size(); i += 2) {
+        nonZeroAtZeros += out[i] != 0 ? 1 : 0;
+    }
+    CHECK(nonZeroAtZeros > 2000); // ~50 % de los 10000 ceros reciben +-1
+}

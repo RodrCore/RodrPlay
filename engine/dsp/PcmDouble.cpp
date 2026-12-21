@@ -13,6 +13,13 @@ namespace {
 double finiteOrZero(double x) {
     return std::isnan(x) ? 0.0 : x;
 }
+
+// Todo el trozo es cero digital (mute, silencio entre pistas): sale en cero, sin
+// ruido. Con una sola muestra distinta de cero el trozo entero lleva dithering,
+// ceros incluidos, para que el ruido TPDF sea continuo.
+bool allSilent(std::span<const double> in) {
+    return std::all_of(in.begin(), in.end(), [](double x) { return x == 0.0 || std::isnan(x); });
+}
 } // namespace
 
 void toDouble(std::span<const std::byte> in, SampleFormat fmt, std::span<double> out) {
@@ -47,11 +54,11 @@ void Quantizer::quantize(std::span<const double> in, SampleFormat fmt, unsigned 
     }
     const std::size_t n = std::min(in.size(), out.size() / bytes);
 
+    const bool silent = allSilent(in.first(n));
     if (fmt == SampleFormat::PCM_S16) {
         for (std::size_t i = 0; i < n; ++i) {
             const double x = finiteOrZero(in[i]);
-            // Cero digital exacto (mute, silencio): se conserva, sin ruido.
-            const double v = x == 0.0 ? 0.0 : std::nearbyint(x * 32768.0 + tpdf());
+            const double v = silent ? 0.0 : std::nearbyint(x * 32768.0 + tpdf());
             const auto s = static_cast<std::int16_t>(std::clamp(v, -32768.0, 32767.0));
             std::memcpy(out.data() + i * bytes, &s, sizeof(s));
         }
@@ -65,7 +72,7 @@ void Quantizer::quantize(std::span<const double> in, SampleFormat fmt, unsigned 
             const double x = finiteOrZero(in[i]);
             const double scaled = x * 2147483648.0 / step;
             const double v =
-                std::clamp(std::nearbyint(coarse && x != 0.0 ? scaled + tpdf() : scaled), lo, hi);
+                std::clamp(std::nearbyint(coarse && !silent ? scaled + tpdf() : scaled), lo, hi);
             const auto s = static_cast<std::int32_t>(v * step);
             std::memcpy(out.data() + i * bytes, &s, sizeof(s));
         }
