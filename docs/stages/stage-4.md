@@ -1,0 +1,48 @@
+# Etapa 4 — EQ, DSP y DSD
+
+- Estado: en curso
+- Fecha de inicio: 2026-12-21
+- Fecha de cierre: —
+
+## Objetivo
+
+Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bit-perfect, y reproducir archivos DSD. Con todo el procesamiento apagado, la salida es la misma que en la Etapa 3.
+
+## Alcance
+
+- **Cadena DSP:** efectos reordenables, procesados en coma flotante de 64 bits. Los cambios de la UI llegan al hilo de audio sin bloqueos ni reservas de memoria. Con cualquier efecto activo el estado deja de ser "Bit-perfect" y dice que el motivo es el DSP.
+- **Dithering:** TPDF, una sola vez, como último paso antes del dispositivo, solo cuando la señal procesada se reduce a 16 o 24 bits. El volumen de la app (fuera de bit-perfect) pasa por el mismo camino.
+- **EQ paramétrico:** hasta 10 filtros biquad (pico, shelf grave y agudo, paso alto y bajo) y preamplificador. UI básica en las tres plataformas y ajustes guardados en un archivo versionado.
+- **ReplayGain:** modos pista y álbum, preamplificador y protección contra recorte por el pico. Lee las etiquetas con FFmpeg (sin TagLib) en FLAC, MP3 y M4A. Sin etiquetas, la señal no cambia.
+- **Fade al pausar, reanudar y buscar:** pocos ms en los bordes, también en bit-perfect, para quitar el chasquido anotado en la Etapa 3. La reproducción continua no se toca.
+- **DSD:** lectura de DSF y DFF sin comprimir. Por defecto se convierte a PCM y se resamplea con libsoxr a una frecuencia que el dispositivo acepte.
+- **DoP:** opción manual por dispositivo, apagada por defecto, porque no hay forma fiable de detectar si un DAC lo admite y uno que no lo admita reproduce ruido. Con DoP no se aplica volumen ni DSP; si hay un efecto activo, se convierte a PCM.
+- **Métricas:** latencia y uso de CPU por etapa del pipeline, medidos sin logs ni I/O en el hilo de audio.
+- **Android:** añadir los demuxers `dsf` e `iff` y los decoders DSD a `tools/build-ffmpeg-android.sh`.
+
+## Fuera de alcance (backlog)
+
+- DSD nativo: no hay hardware para probarlo.
+- DFF comprimido con DST.
+- Calcular ReplayGain (solo se lee) y ganancia R128 de Opus.
+- Noise shaping, limitador, crossfeed, convolución y presets de EQ para importar.
+- Pendientes de la Etapa 3: USB directo en Android.
+- TagLib, biblioteca y gapless — Etapa 5.
+
+## Criterio de salida
+
+- [x] CI corriendo en GitHub, con las pruebas bit-exact, **antes** del primer cambio en el pipeline. (2026-12-15, commit `2ef299c`.)
+- [ ] Con todo el DSP apagado, las pruebas bit-exact siguen pasando: la salida es idéntica a la de la Etapa 3.
+- [ ] Cadena reordenable: una prueba confirma que cambiar el orden cambia el resultado como se espera, y el test de reservas de memoria pasa con la cadena activa y cambiando parámetros en caliente.
+- [ ] Dithering verificado con pruebas: se aplica solo al reducir profundidad de bits, nunca en bit-perfect.
+- [ ] EQ: la respuesta en frecuencia medida de cada tipo de filtro coincide con la teórica (±0.1 dB).
+- [ ] EQ confirmado al oído en Linux, Windows y Android, con los ajustes conservados al reiniciar la app.
+- [ ] ReplayGain: pruebas con archivos de referencia etiquetados (FLAC, MP3, M4A), en los modos pista y álbum, y sin recorte cuando la protección está activa.
+- [ ] Sin chasquido al pausar y reanudar, confirmado al oído en modo exclusivo.
+- [ ] DSF y DFF: pruebas de decodificación con archivos de referencia (generados por un script, FFmpeg no codifica DSD) y reproducción en PCM confirmada al oído en Linux y Android.
+- [ ] DoP: pruebas bit a bit del empaquetado (marcadores y orden de bits, desde DSF y DFF). **No cuenta como probado en hardware.**
+- [ ] Latencia y CPU por etapa anotadas en este documento, con el DSP apagado y con la cadena completa, en Linux y Android. La cadena completa a 192 kHz estéreo usa menos del 10 % del tiempo de cada bloque en el teléfono.
+
+## Notas
+
+- 2026-12-15: el dueño del proyecto no tiene un DAC con DSD. El KZ Acoustics M2 llega a 24 bits/96 kHz y DoP necesita al menos 176.4 kHz, por eso DoP se verifica solo con pruebas y el DSD nativo queda en backlog.
