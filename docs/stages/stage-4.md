@@ -46,3 +46,14 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
 ## Notas
 
 - 2026-12-15: el dueño del proyecto no tiene un DAC con DSD. El KZ Acoustics M2 llega a 24 bits/96 kHz y DoP necesita al menos 176.4 kHz, por eso DoP se verifica solo con pruebas y el DSD nativo queda en backlog.
+- 2026-12-21 — **Línea base de CPU y latencia, Linux** (parte A: cadena DSP, dithering y métricas; sin EQ todavía). Herramienta: `benchmarks/pipeline_bench` compilada en Release, 60 s de una senoidal de 24 bits, salida que acepta todo al instante (sin dispositivo). CPU = tiempo medido de la etapa / duración del audio que procesa; Intel Core i7-1255U. "dsp" es el camino en `double` con volumen ≠ 1 más el dithering; con volumen 1 y sin etapas activas no hace nada (0 llamadas, los bytes pasan intactos).
+
+  | fuente → salida | volumen | resample CPU | dsp CPU | latencia del resampler |
+  |---|---|---|---|---|
+  | 44,1 → 96 kHz | 1,0 (DSP apagado) | 0,15 % | — | 1584 frames |
+  | 44,1 → 96 kHz | 0,5 | 0,10 % | 0,09 % | 1584 frames |
+  | 96 kHz nativo | 1,0 (DSP apagado) | — | — | — |
+  | 96 kHz nativo | 0,5 | — | 0,11 % | — |
+  | 44,1 → 192 kHz | 0,5 | 0,31 % | 0,29 % | 2670 frames |
+
+  Decodificación sintética: 0,01 %. El procesamiento corre unos 160–330 veces más rápido que el tiempo real. Los números varían unas décimas de punto entre corridas. **Android sin medir:** no había teléfono conectado por adb; el banco sí compila para arm64 (API 26). Pendiente: copiar `pipeline_bench` a `/data/local/tmp`, ejecutarlo con los mismos parámetros y anotar la tabla. La cifra de la cadena completa a 192 kHz queda para la parte B (EQ).
