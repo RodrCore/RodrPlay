@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "engine/decoder/Decoder.h"
+#include "engine/dsp/DspChain.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
 
@@ -160,6 +161,89 @@ TEST_CASE("el hilo de audio no reserva memoria mientras resamplea (lecturas parc
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             gArmed.store(false);
+            pipeline.stop();
+
+            INFO("tasa de salida " << outRate << (wide ? " (S32)" : " (S16)"));
+            CHECK(gAudioThreadAllocs.load() == 0);
+        }
+    }
+}
+
+namespace {
+
+// Etapas de prueba para la cadena: una escala (parametro atomico que el hilo
+// de control mueve en caliente) y un recorte; ambas siempre activas.
+class LiveScaleStage final : public DspStage {
+public:
+    void prepare(unsigned, unsigned) override {}
+    void process(std::span<double> data, unsigned) override {
+        const double gain = gain_.load(std::memory_order_relaxed);
+        for (auto& s : data) {
+            s *= gain;
+        }
+    }
+    bool isActive() const override { return true; }
+    void setGain(double g) { gain_.store(g, std::memory_order_relaxed); }
+
+private:
+    std::atomic<double> gain_{0.5};
+};
+
+class ClipStage final : public DspStage {
+public:
+    void prepare(unsigned, unsigned) override {}
+    void process(std::span<double> data, unsigned) override {
+        for (auto& s : data) {
+            s = s > 0.4 ? 0.4 : (s < -0.4 ? -0.4 : s);
+        }
+    }
+    bool isActive() const override { return true; }
+};
+
+} // namespace
+
+TEST_CASE("el hilo de audio no reserva memoria con la cadena DSP activa y cambios en caliente") {
+    for (const bool wide : {false, true}) {
+        for (const unsigned outRate : {48000u, 192000u, 32000u}) {
+            constexpr std::size_t kFrames = 400000;
+            auto chain = std::make_shared<DspChain>();
+            auto scaleOwned = std::make_unique<LiveScaleStage>();
+            LiveScaleStage* scale = scaleOwned.get();
+            const auto scaleSlot = chain->add(std::move(scaleOwned));
+            const auto clipSlot = chain->add(std::make_unique<ClipStage>());
+
+            RealtimePipeline pipeline;
+            pipeline.setDspChain(chain);
+            pipeline.configure(std::make_unique<IrregularDecoder>(kFrames, wide),
+                               std::make_unique<DiscardingOutput>(outRate));
+            pipeline.setVolume(0.7f); // el volumen tambien pasa por el camino en double
+            gAudioThreadAllocs.store(0);
+            pipeline.start();
+
+            while (pipeline.framesPlayed() < 20000) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            // Hilo de control: reordena y mueve parametros mientras suena.
+            std::atomic<bool> wiggle{true};
+            std::thread control([&] {
+                bool flip = false;
+                while (wiggle.load()) {
+                    const std::size_t order[] = {flip ? clipSlot : scaleSlot,
+                                                 flip ? scaleSlot : clipSlot};
+                    chain->setOrder(order);
+                    scale->setGain(flip ? 0.5 : 0.75);
+                    pipeline.setVolume(flip ? 0.7f : 0.9f);
+                    flip = !flip;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            });
+            gArmed.store(true);
+            while (pipeline.framesPlayed() < kFrames - 60000) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            gArmed.store(false);
+            wiggle.store(false);
+            control.join();
             pipeline.stop();
 
             INFO("tasa de salida " << outRate << (wide ? " (S32)" : " (S16)"));
