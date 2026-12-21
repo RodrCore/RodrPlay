@@ -111,7 +111,7 @@ TEST_CASE("PcmDouble: S32 de 32 bits no anade dithering al silencio") {
 }
 
 TEST_CASE("PcmDouble: F32 se convierte sin dithering") {
-    const std::vector<double> in{0.0, 0.123456789, -0.987654321, 1.5};
+    const std::vector<double> in{0.0, 0.123456789, -0.987654321, 0.75};
     const auto out = fromBytes<float>(quantizeDoubles(in, SampleFormat::PCM_F32, 0));
     for (std::size_t i = 0; i < in.size(); ++i) {
         CHECK(out[i] == static_cast<float>(in[i]));
@@ -156,4 +156,29 @@ TEST_CASE("PcmDouble: isDspFormat") {
     CHECK_FALSE(isDspFormat(SampleFormat::PCM_S24));
     CHECK_FALSE(isDspFormat(SampleFormat::DSD));
     CHECK_FALSE(isDspFormat(SampleFormat::DoP));
+}
+
+TEST_CASE("PcmDouble: F32 tambien se recorta a +-1.0") {
+    const std::vector<double> in{2.5, -2.5, 0.5};
+    const auto out = fromBytes<float>(quantizeDoubles(in, SampleFormat::PCM_F32, 0));
+    CHECK(out[0] == 1.0f);
+    CHECK(out[1] == -1.0f);
+    CHECK(out[2] == 0.5f);
+}
+
+TEST_CASE("PcmDouble: NaN sale como silencio en todos los formatos") {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const std::vector<double> in{nan, nan};
+    for (const auto v : fromBytes<std::int16_t>(quantizeDoubles(in, SampleFormat::PCM_S16, 0))) {
+        CHECK(v == 0);
+    }
+    for (const auto v : fromBytes<std::int32_t>(quantizeDoubles(in, SampleFormat::PCM_S32, 0))) {
+        CHECK(v == 0);
+    }
+    for (const auto v : fromBytes<std::int32_t>(quantizeDoubles(in, SampleFormat::PCM_S32, 24))) {
+        CHECK(v == 0);
+    }
+    for (const auto v : fromBytes<float>(quantizeDoubles(in, SampleFormat::PCM_F32, 0))) {
+        CHECK(v == 0.0f);
+    }
 }

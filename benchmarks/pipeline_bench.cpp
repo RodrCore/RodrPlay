@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,7 +32,8 @@ public:
         // Un segundo de senoidal de 1 kHz a -6 dBFS en la rejilla de 24 bits.
         table_.resize(static_cast<std::size_t>(rate) * 2);
         for (std::size_t i = 0; i < rate; ++i) {
-            const double v = 0.5 * std::sin(2.0 * M_PI * 1000.0 * static_cast<double>(i) / rate);
+            const double v =
+                0.5 * std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(i) / rate);
             const auto s = static_cast<std::int32_t>(std::lround(v * 8388607.0)) * 256;
             table_[i * 2] = s;
             table_[i * 2 + 1] = s;

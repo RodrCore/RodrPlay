@@ -7,6 +7,14 @@
 
 namespace rodrplay::engine {
 
+// NaN (p. ej. de un filtro inestable) -> 0: convertirlo a entero seria
+// comportamiento indefinido. Un infinito si se recorta por su signo.
+namespace {
+double finiteOrZero(double x) {
+    return std::isnan(x) ? 0.0 : x;
+}
+} // namespace
+
 void toDouble(std::span<const std::byte> in, SampleFormat fmt, std::span<double> out) {
     const std::size_t bytes = sampleFormatBytes(fmt);
     if (!isDspFormat(fmt) || bytes == 0) {
@@ -41,8 +49,9 @@ void Quantizer::quantize(std::span<const double> in, SampleFormat fmt, unsigned 
 
     if (fmt == SampleFormat::PCM_S16) {
         for (std::size_t i = 0; i < n; ++i) {
+            const double x = finiteOrZero(in[i]);
             // Cero digital exacto (mute, silencio): se conserva, sin ruido.
-            const double v = in[i] == 0.0 ? 0.0 : std::nearbyint(in[i] * 32768.0 + tpdf());
+            const double v = x == 0.0 ? 0.0 : std::nearbyint(x * 32768.0 + tpdf());
             const auto s = static_cast<std::int16_t>(std::clamp(v, -32768.0, 32767.0));
             std::memcpy(out.data() + i * bytes, &s, sizeof(s));
         }
@@ -53,15 +62,16 @@ void Quantizer::quantize(std::span<const double> in, SampleFormat fmt, unsigned 
         const double lo = -2147483648.0 / step;
         const double hi = std::floor(2147483647.0 / step);
         for (std::size_t i = 0; i < n; ++i) {
-            const double scaled = in[i] * 2147483648.0 / step;
-            const double v = std::clamp(
-                std::nearbyint(coarse && in[i] != 0.0 ? scaled + tpdf() : scaled), lo, hi);
+            const double x = finiteOrZero(in[i]);
+            const double scaled = x * 2147483648.0 / step;
+            const double v =
+                std::clamp(std::nearbyint(coarse && x != 0.0 ? scaled + tpdf() : scaled), lo, hi);
             const auto s = static_cast<std::int32_t>(v * step);
             std::memcpy(out.data() + i * bytes, &s, sizeof(s));
         }
     } else {
         for (std::size_t i = 0; i < n; ++i) {
-            const auto s = static_cast<float>(in[i]);
+            const auto s = static_cast<float>(std::clamp(finiteOrZero(in[i]), -1.0, 1.0));
             std::memcpy(out.data() + i * bytes, &s, sizeof(s));
         }
     }
