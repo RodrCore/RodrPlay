@@ -41,7 +41,8 @@ void Quantizer::quantize(std::span<const double> in, SampleFormat fmt, unsigned 
 
     if (fmt == SampleFormat::PCM_S16) {
         for (std::size_t i = 0; i < n; ++i) {
-            const double v = std::nearbyint(in[i] * 32768.0 + tpdf());
+            // Cero digital exacto (mute, silencio): se conserva, sin ruido.
+            const double v = in[i] == 0.0 ? 0.0 : std::nearbyint(in[i] * 32768.0 + tpdf());
             const auto s = static_cast<std::int16_t>(std::clamp(v, -32768.0, 32767.0));
             std::memcpy(out.data() + i * bytes, &s, sizeof(s));
         }
@@ -53,7 +54,8 @@ void Quantizer::quantize(std::span<const double> in, SampleFormat fmt, unsigned 
         const double hi = std::floor(2147483647.0 / step);
         for (std::size_t i = 0; i < n; ++i) {
             const double scaled = in[i] * 2147483648.0 / step;
-            const double v = std::clamp(std::nearbyint(coarse ? scaled + tpdf() : scaled), lo, hi);
+            const double v = std::clamp(
+                std::nearbyint(coarse && in[i] != 0.0 ? scaled + tpdf() : scaled), lo, hi);
             const auto s = static_cast<std::int32_t>(v * step);
             std::memcpy(out.data() + i * bytes, &s, sizeof(s));
         }

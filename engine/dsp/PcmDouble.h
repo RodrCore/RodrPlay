@@ -23,7 +23,9 @@ void toDouble(std::span<const std::byte> in, SampleFormat fmt, std::span<double>
 // reduce profundidad. `validBits` = bits utiles del contenedor (0 = todo).
 // S16 y S32 con menos de 32 bits utiles se redondean a la rejilla de esos
 // bits con ruido TPDF de +-1 LSB; S32 completo y F32 solo se redondean/convierten
-// (el ruido quedaria muy por debajo de lo audible). Recorta, no da la vuelta.
+// (el ruido quedaria muy por debajo de lo audible). Un cero exacto queda en
+// cero (sin ruido: el mute y los silencios digitales siguen siendo silencio).
+// Recorta, no da la vuelta.
 // Tiempo real: sin memoria.
 class Quantizer {
 public:

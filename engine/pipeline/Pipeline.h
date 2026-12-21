@@ -8,6 +8,8 @@
 
 namespace rodrplay::engine {
 
+class DspChain;
+
 // Orchestrates Decoder -> DSP -> Resampler -> AudioOutput and owns the
 // real-time audio thread. configure() runs on the control thread and must
 // happen before start(); it is never called while the audio thread is
@@ -48,6 +50,12 @@ public:
     // Estado real de la reproduccion configurada (bit-perfect o no, y por
     // que). Valido tras configure().
     virtual PlaybackStatus status() const { return {}; }
+
+    // Cadena DSP del usuario (EQ, ReplayGain...), compartida entre pistas y
+    // propiedad de quien la crea. Llamar antes de configure(): configure() la
+    // prepara con la tasa y los canales de la pista. Sin cadena, o con todas
+    // las etapas inactivas, el pipeline no toca la senal.
+    virtual void setDspChain(std::shared_ptr<DspChain> chain) { (void)chain; }
 
     // Volumen de la app, lineal 0..1. Solo se aplica a la senal cuando la
     // reproduccion NO es bit-perfect; en bit-perfect se ignora (manda el

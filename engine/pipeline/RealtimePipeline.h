@@ -5,6 +5,9 @@
 #include <thread>
 #include <vector>
 
+#include "engine/dsp/DspChain.h"
+#include "engine/dsp/PcmDouble.h"
+#include "engine/dsp/VolumeStage.h"
 #include "engine/pipeline/Pipeline.h"
 #include "engine/pipeline/RingBuffer.h"
 #include "engine/resample/Resampler.h"
@@ -26,7 +29,8 @@ public:
     bool seek(std::uint64_t framePosition) override;
     std::uint64_t framesPlayed() const override;
     bool deviceLost() const override;
-    PlaybackStatus status() const override { return status_; }
+    PlaybackStatus status() const override;
+    void setDspChain(std::shared_ptr<DspChain> chain) override { chain_ = std::move(chain); }
     void setVolume(float linear) override;
 
 private:
@@ -37,6 +41,10 @@ private:
     // pipeline (ver onDeviceLost) y devuelve lo entregado hasta ahi.
     std::size_t writeAll(std::span<const std::byte> bytes);
     void onDeviceLost();
+    // Hilo de audio: pasa `data` (PCM de la fuente) por la cadena y el volumen
+    // en double y lo cuantiza con dithering, en el sitio. No hace nada (los
+    // bytes quedan intactos) si no hay nada activo.
+    void applyDsp(std::span<std::byte> data);
 
     std::unique_ptr<Decoder> decoder_;
     std::unique_ptr<AudioOutput> output_;
@@ -59,8 +67,12 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> deviceLost_{false};
     PlaybackStatus status_{};
-    std::atomic<float> volume_{1.0f};
-    float lastGain_ = 1.0f; // solo el hilo de audio
+    VolumeStage volume_;
+    std::shared_ptr<DspChain> chain_;
+    Quantizer quantizer_;
+    std::vector<double> dspScratch_;
+    bool baseBitPerfect_ = false; // bit-perfect sin contar el DSP: con el, el volumen no actua
+    bool dspUsable_ = false;      // el formato de la fuente admite la cadena
     std::atomic<std::uint64_t> framesPlayed_{0};
 
     static constexpr std::size_t kDecodeChunkFrames = 4096;

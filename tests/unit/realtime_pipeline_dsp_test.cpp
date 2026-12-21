@@ -1,0 +1,222 @@
+// Cadena DSP dentro del pipeline: sin etapas activas no cambia ni un byte; con
+// una activa la senal se procesa, se cuantiza con dithering y deja de ser
+// bit-perfect.
+#include "doctest.h"
+
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+
+#include "engine/dsp/DspChain.h"
+#include "tests/unit/pipeline_test_support.h"
+
+using namespace pipeline_test;
+
+namespace {
+
+// Multiplica por `k` (atomico: se cambia en plena reproduccion); activa si
+// k != 1. Guarda el ultimo prepare() recibido.
+class ScaleStage final : public DspStage {
+public:
+    explicit ScaleStage(double k) : k(k) {}
+    void prepare(unsigned rate, unsigned ch) override {
+        lastRate = rate;
+        lastChannels = ch;
+    }
+    void process(std::span<double> data, unsigned) override {
+        const double gain = k.load(std::memory_order_relaxed);
+        for (auto& s : data) {
+            s *= gain;
+        }
+    }
+    bool isActive() const override { return k.load(std::memory_order_relaxed) != 1.0; }
+    std::atomic<double> k;
+    unsigned lastRate = 0;
+    unsigned lastChannels = 0;
+};
+
+struct Rig {
+    std::shared_ptr<DspChain> chain = std::make_shared<DspChain>();
+    ScaleStage* scale = nullptr;
+    explicit Rig(double k) {
+        auto stage = std::make_unique<ScaleStage>(k);
+        scale = stage.get();
+        chain->add(std::move(stage));
+    }
+};
+
+// Reproduce todo el decoder con la cadena dada y devuelve lo que llego al dispositivo.
+std::vector<std::byte> capture(std::unique_ptr<Decoder> decoder, std::unique_ptr<PathOutput> output,
+                               const std::shared_ptr<DspChain>& chain, float volume,
+                               std::size_t frames) {
+    PathOutput* outputPtr = output.get();
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(chain);
+    pipeline.configure(std::move(decoder), std::move(output));
+    pipeline.setVolume(volume);
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (pipeline.framesPlayed() < frames && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pipeline.stop();
+    return outputPtr->captured();
+}
+
+std::vector<std::byte> captureRamp(AudioOutputPath path, const std::shared_ptr<DspChain>& chain,
+                                   float volume, std::optional<unsigned> rate = std::nullopt) {
+    return capture(std::make_unique<RampDecoder>(20000), std::make_unique<PathOutput>(path, rate),
+                   chain, volume, 20000);
+}
+
+// Pico absoluto de las ultimas `n` muestras S16.
+int peakOfLast(const std::vector<std::byte>& bytes, std::size_t n) {
+    int peak = 0;
+    for (std::size_t i = bytes.size() / 2 - n; i < bytes.size() / 2; ++i) {
+        peak = std::max(peak, std::abs(static_cast<int>(sampleAt(bytes, i))));
+    }
+    return peak;
+}
+
+// Fuente S24 empaquetada: el DSP no la soporta.
+class S24Decoder final : public Decoder {
+public:
+    S24Decoder() {
+        data_.resize(3000 * 2 * 3);
+        for (std::size_t i = 0; i < data_.size(); ++i) {
+            data_[i] = static_cast<std::byte>((i * 37 + 11) & 0xFF);
+        }
+    }
+    bool open(const std::string&) override { return true; }
+    AudioFormat format() const override { return {44100, 2, SampleFormat::PCM_S24}; }
+    std::size_t decode(std::span<std::byte> out) override {
+        const std::size_t n = std::min(out.size(), data_.size() - offset_);
+        std::memcpy(out.data(), data_.data() + offset_, n);
+        offset_ += n;
+        return n;
+    }
+    bool seek(std::uint64_t) override { return true; }
+    std::uint64_t totalFrames() const override { return 3000; }
+    void close() override {}
+    const std::vector<std::byte>& data() const { return data_; }
+
+private:
+    std::vector<std::byte> data_;
+    std::size_t offset_ = 0;
+};
+
+} // namespace
+
+TEST_CASE("dsp: cadena con todas las etapas inactivas no cambia ni un byte") {
+    Rig rig(1.0);
+    CHECK(captureRamp(kShared, rig.chain, 1.0f) == RampDecoder(20000).data());
+}
+
+TEST_CASE("dsp: etapa activa en exclusivo cambia la senal y quita bit-perfect") {
+    Rig rig(1.0);
+    {
+        RealtimePipeline pipeline;
+        pipeline.setDspChain(rig.chain);
+        pipeline.configure(std::make_unique<RampDecoder>(100),
+                           std::make_unique<PathOutput>(kExclusiveCapable));
+        CHECK(pipeline.status().bitPerfect);
+        CHECK_FALSE(pipeline.status().dspActive);
+        rig.scale->k = 0.5;
+        CHECK(pipeline.status().dspActive);
+        CHECK_FALSE(pipeline.status().bitPerfect);
+        CHECK(pipeline.status().exclusive);
+    }
+    const auto out = captureRamp(kExclusiveCapable, rig.chain, 1.0f);
+    const auto in = RampDecoder(20000).data();
+    REQUIRE(out.size() == in.size());
+    bool anyDifferent = false;
+    for (std::size_t i = 0; i < in.size() / 2; ++i) {
+        const double half = sampleAt(in, i) / 2.0;
+        CHECK(std::abs(sampleAt(out, i) - half) <= 1.0);
+        anyDifferent = anyDifferent || sampleAt(out, i) != sampleAt(in, i);
+    }
+    CHECK(anyDifferent);
+}
+
+TEST_CASE("dsp: el volumen sigue ignorado en bit-perfect con DSP activo") {
+    Rig rig(0.5);
+    const auto at100 = captureRamp(kExclusiveCapable, rig.chain, 1.0f);
+    const auto at0 = captureRamp(kExclusiveCapable, rig.chain, 0.0f);
+    CHECK(at0 == at100);
+}
+
+TEST_CASE("dsp: con resampler tambien procesa la cola (drain)") {
+    Rig rig(0.5);
+    Rig off(1.0);
+    const auto processed = captureRamp(kExclusiveCapable, rig.chain, 1.0f, 48000u);
+    const auto plain = captureRamp(kExclusiveCapable, off.chain, 1.0f, 48000u);
+    REQUIRE(processed.size() == plain.size());
+    for (const std::size_t n : {plain.size() / 2, std::size_t{64}}) {
+        const double ratio = static_cast<double>(peakOfLast(processed, n)) / peakOfLast(plain, n);
+        CHECK(ratio == doctest::Approx(0.5).epsilon(0.04));
+    }
+}
+
+TEST_CASE("dsp: mono prepara la cadena con un canal") {
+    Rig rig(0.5);
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(rig.chain);
+    pipeline.configure(std::make_unique<RampDecoder>(100, 16, 44100, 1),
+                       std::make_unique<PathOutput>(kShared));
+    CHECK(rig.scale->lastChannels == 1);
+    CHECK(rig.scale->lastRate == 44100);
+}
+
+TEST_CASE("dsp: formato S24 no soportado deja la senal intacta y dspActive es falso") {
+    Rig rig(0.5);
+    auto decoder = std::make_unique<S24Decoder>();
+    const auto expected = decoder->data();
+    {
+        RealtimePipeline pipeline;
+        pipeline.setDspChain(rig.chain);
+        pipeline.configure(std::make_unique<S24Decoder>(), std::make_unique<PathOutput>(kShared));
+        CHECK_FALSE(pipeline.status().dspActive);
+    }
+    CHECK(capture(std::move(decoder), std::make_unique<PathOutput>(kShared), rig.chain, 1.0f,
+                  3000) == expected);
+}
+
+TEST_CASE("dsp: la misma cadena se vuelve a preparar en la pista siguiente") {
+    Rig rig(0.5);
+    RealtimePipeline first;
+    first.setDspChain(rig.chain);
+    first.configure(std::make_unique<RampDecoder>(100), std::make_unique<PathOutput>(kShared));
+    CHECK(rig.scale->lastRate == 44100);
+    CHECK(rig.scale->lastChannels == 2);
+    RealtimePipeline second;
+    second.setDspChain(rig.chain);
+    second.configure(std::make_unique<RampDecoder>(100, 16, 48000, 1),
+                     std::make_unique<PathOutput>(kShared));
+    CHECK(rig.scale->lastRate == 48000);
+    CHECK(rig.scale->lastChannels == 1);
+}
+
+TEST_CASE("dsp: activar la cadena en plena reproduccion no rompe el avance") {
+    Rig rig(1.0);
+    PathOutput* outputPtr = nullptr;
+    auto output = std::make_unique<PathOutput>(kShared);
+    outputPtr = output.get();
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(rig.chain);
+    pipeline.configure(std::make_unique<RampDecoder>(20000), std::move(output));
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (pipeline.framesPlayed() < 5000 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    rig.scale->k = 0.5;
+    while (pipeline.framesPlayed() < 20000 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pipeline.stop();
+    CHECK(pipeline.framesPlayed() == 20000);
+    CHECK(outputPtr->captured().size() == RampDecoder(20000).data().size());
+}

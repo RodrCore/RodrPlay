@@ -22,6 +22,12 @@ struct PlaybackStatus {
     bool monoDuplicated = false; // mono entregado como estereo (muestras intactas, flujo distinto)
     bool bitDepthReduced = false; // fuente de mas de 16 bits recortada a 16 por el decoder
 
+    // Una etapa de la cadena DSP (EQ, ReplayGain...) esta activa y el formato
+    // la admite: la senal se procesa, asi que no es bit-perfect. Lo calcula
+    // Pipeline::status() en cada llamada (el usuario puede activarla en
+    // cualquier momento); con el volumen de la app no cuenta (ver setVolume).
+    bool dspActive = false;
+
     bool exclusive = false; // el dispositivo se abrio en modo exclusivo
     AudioFormat source{};   // formato del archivo
     AudioFormat output{};   // formato entregado al dispositivo

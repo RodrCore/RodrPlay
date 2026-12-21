@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "engine/dsp/Gain.h"
 #include "engine/format/AudioFormat.h"
 
 namespace rodrplay::engine {
@@ -109,6 +108,8 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder,
         fmt.sampleFormat == SampleFormat::PCM_S16 && decoder_->sourceBitDepth() > 16;
     status_.bitPerfect = path.exclusive && path.bitPerfectCapable && !status_.resampled &&
                          !status_.monoDuplicated && !status_.bitDepthReduced;
+    baseBitPerfect_ = status_.bitPerfect;
+    dspUsable_ = isDspFormat(fmt.sampleFormat);
 
     bytesPerFrame_ = sampleFormatBytes(fmt.sampleFormat) * fmt.channels;
     const std::size_t chunkBytes = kDecodeChunkFrames * bytesPerFrame_;
@@ -144,9 +145,27 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder,
         resampledChunk_.clear();
     }
 
+    // Memoria del DSP, antes de reproducir: un trozo de double por muestra del
+    // mayor chunk que pasa por applyDsp (el de la fuente o el resampleado).
+    const std::size_t sampleBytes = std::max<std::size_t>(sampleFormatBytes(fmt.sampleFormat), 1);
+    dspScratch_.assign(std::max(chunkBytes, resampledChunk_.size()) / sampleBytes, 0.0);
+    quantizer_.reseed(0x9E3779B9u); // salida determinista por pista
+    if (chain_) {
+        chain_->prepare(outputFmt.sampleRate, fmt.channels);
+    }
+
     ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes);
     pendingBytes_ = 0;
     framesPlayed_.store(0, std::memory_order_relaxed);
+}
+
+PlaybackStatus RealtimePipeline::status() const {
+    PlaybackStatus s = status_;
+    s.dspActive = dspUsable_ && chain_ && chain_->isActive();
+    if (s.dspActive) {
+        s.bitPerfect = false;
+    }
+    return s;
 }
 
 void RealtimePipeline::start() {
@@ -200,7 +219,7 @@ std::uint64_t RealtimePipeline::framesPlayed() const {
 }
 
 void RealtimePipeline::setVolume(float linear) {
-    volume_.store(std::clamp(linear, 0.0f, 1.0f), std::memory_order_relaxed);
+    volume_.setTarget(linear);
 }
 
 bool RealtimePipeline::deviceLost() const {
@@ -229,6 +248,35 @@ std::size_t RealtimePipeline::writeAll(std::span<const std::byte> bytes) {
         sent += n;
     }
     return sent;
+}
+
+void RealtimePipeline::applyDsp(std::span<std::byte> data) {
+    if (!dspUsable_) {
+        return;
+    }
+    const bool chainOn = chain_ && chain_->isActive();
+    const bool volumeOn = !baseBitPerfect_ && volume_.isActive();
+    if (!chainOn && !volumeOn) {
+        return;
+    }
+    const SampleFormat fmt = status_.source.sampleFormat;
+    const unsigned channels = status_.source.channels;
+    const std::size_t sampleBytes = sampleFormatBytes(fmt);
+    const std::size_t sliceSamples = dspScratch_.size() / channels * channels; // frames enteros
+    const std::size_t totalSamples = data.size() / sampleBytes;
+    for (std::size_t offset = 0; offset < totalSamples; offset += sliceSamples) {
+        const std::size_t n = std::min(sliceSamples, totalSamples - offset);
+        const std::span<std::byte> bytes = data.subspan(offset * sampleBytes, n * sampleBytes);
+        const std::span<double> samples = std::span<double>(dspScratch_).first(n);
+        toDouble(bytes, fmt, samples);
+        if (chainOn) {
+            chain_->process(samples, channels);
+        }
+        if (volumeOn) {
+            volume_.process(samples, channels);
+        }
+        quantizer_.quantize(samples, fmt, status_.source.validBits, bytes);
+    }
 }
 
 void RealtimePipeline::decodeLoop() {
@@ -267,19 +315,7 @@ void RealtimePipeline::audioLoop() {
     // seguro para tiempo real.
     output_->onAudioThreadStart(); // p. ej. prioridad MMCSS en Windows, una vez por hilo
 
-    // Volumen de la app: solo si NO es bit-perfect (en bit-perfect no se toca
-    // ni una muestra; manda el volumen del sistema/DAC). Rampa dentro del
-    // chunk desde la ganancia anterior, sin saltos.
-    lastGain_ = volume_.load(std::memory_order_relaxed);
-    const auto applyVolume = [&](std::span<std::byte> data) {
-        if (status_.bitPerfect) {
-            return;
-        }
-        const float target = volume_.load(std::memory_order_relaxed);
-        applyGainRamp(data, status_.source.sampleFormat, status_.source.channels, lastGain_,
-                      target);
-        lastGain_ = target;
-    };
+    volume_.reset();
     for (;;) {
         // Entre chunks (nunca a mitad de uno): pausar/seek no esperan a que
         // el ring se vacie. Lo que quede en el ring suena al reanudar.
@@ -315,7 +351,7 @@ void RealtimePipeline::audioLoop() {
                             : resampler_->drain(
                                   asSamples<std::int16_t>(std::span(resampledChunk_)));
                     const std::size_t outBytes = framesOut * channels * sampleBytes;
-                    applyVolume(std::span<std::byte>(resampledChunk_).first(outBytes));
+                    applyDsp(std::span<std::byte>(resampledChunk_).first(outBytes));
                     writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
                     if (deviceLost_.load(std::memory_order_relaxed)) {
                         break;
@@ -348,7 +384,7 @@ void RealtimePipeline::audioLoop() {
                                           asSamples<std::int16_t>(std::span(resampledChunk_)));
 
             const std::size_t outBytes = result.framesProduced * channels * sampleBytes;
-            applyVolume(std::span<std::byte>(resampledChunk_).first(outBytes));
+            applyDsp(std::span<std::byte>(resampledChunk_).first(outBytes));
             writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
             // Progreso de la FUENTE, no bytes de salida ya resampleados: una
             // vez resampleado, escribir n bytes a output_ ya no corresponde
@@ -360,7 +396,7 @@ void RealtimePipeline::audioLoop() {
             continue;
         }
 
-        applyVolume(std::span<std::byte>(audioChunk_).first(bytesRead));
+        applyDsp(std::span<std::byte>(audioChunk_).first(bytesRead));
         const std::size_t sent = writeAll(std::span<const std::byte>(audioChunk_).first(bytesRead));
         if (bytesPerFrame_ > 0) {
             framesPlayed_.fetch_add(sent / bytesPerFrame_, std::memory_order_relaxed);

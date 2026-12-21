@@ -62,7 +62,8 @@ TEST_CASE("PcmDouble: S16 con dithering queda a +-1 LSB de la entrada") {
 }
 
 TEST_CASE("PcmDouble: silencio S16 produce ruido TPDF de media 0 y varianza ~0.25 LSB^2") {
-    const std::vector<double> silence(100000, 0.0);
+    // Casi cero, no cero exacto: el cero digital exacto se conserva (ver el caso siguiente).
+    const std::vector<double> silence(100000, 1e-12);
     const auto out = fromBytes<std::int16_t>(quantizeDoubles(silence, SampleFormat::PCM_S16, 0));
     double sum = 0;
     double sumSq = 0;
@@ -77,6 +78,17 @@ TEST_CASE("PcmDouble: silencio S16 produce ruido TPDF de media 0 y varianza ~0.2
     CHECK(std::abs(mean) < 0.02);
     CHECK(variance > 0.20);
     CHECK(variance < 0.30);
+}
+
+TEST_CASE("PcmDouble: el silencio digital exacto no recibe dithering (mute = ceros)") {
+    const std::vector<double> zeros(1000, 0.0);
+    for (const auto v : fromBytes<std::int16_t>(quantizeDoubles(zeros, SampleFormat::PCM_S16, 0))) {
+        CHECK(v == 0);
+    }
+    for (const auto v :
+         fromBytes<std::int32_t>(quantizeDoubles(zeros, SampleFormat::PCM_S32, 24))) {
+        CHECK(v == 0);
+    }
 }
 
 TEST_CASE("PcmDouble: S32 con 24 bits validos cae en la rejilla de 24 bits") {
@@ -122,7 +134,7 @@ TEST_CASE("PcmDouble: recorta en vez de dar la vuelta") {
 }
 
 TEST_CASE("PcmDouble: misma semilla, mismos bytes") {
-    const std::vector<double> silence(1000, 0.0);
+    const std::vector<double> silence(1000, 1e-12); // casi cero: con dithering
     CHECK(quantizeDoubles(silence, SampleFormat::PCM_S16, 0, 7) ==
           quantizeDoubles(silence, SampleFormat::PCM_S16, 0, 7));
     CHECK(quantizeDoubles(silence, SampleFormat::PCM_S16, 0, 7) !=

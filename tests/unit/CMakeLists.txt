@@ -21,6 +21,7 @@ add_executable(engine_tests
     pcm_double_test.cpp
     dsp_chain_test.cpp
     volume_stage_test.cpp
+    realtime_pipeline_dsp_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)
 target_compile_definitions(engine_tests PRIVATE
