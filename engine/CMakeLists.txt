@@ -9,6 +9,7 @@ add_library(rodrplay_engine STATIC
     decoder/FFmpegDecoder.cpp
     pipeline/RealtimePipeline.cpp
     dsp/PcmDouble.cpp
+    dsp/DspChain.cpp
 )
 target_include_directories(rodrplay_engine PUBLIC ${CMAKE_SOURCE_DIR})
 target_compile_features(rodrplay_engine PUBLIC cxx_std_20)

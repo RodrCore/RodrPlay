@@ -19,6 +19,7 @@ add_executable(engine_tests
     output_layout_test.cpp
     channel_upmix_test.cpp
     pcm_double_test.cpp
+    dsp_chain_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)
 target_compile_definitions(engine_tests PRIVATE
