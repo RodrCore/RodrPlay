@@ -24,6 +24,7 @@ add_executable(engine_tests
     realtime_pipeline_dsp_test.cpp
     stage_metrics_test.cpp
     ring_buffer_test.cpp
+    triple_buffer_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_engine doctest)
 target_compile_definitions(engine_tests PRIVATE
