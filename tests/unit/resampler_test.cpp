@@ -120,3 +120,15 @@ TEST_CASE("Resampler en 32 bits conserva la resolucion por debajo de 16 bits") {
     CHECK(maxAbs > 20000);
     CHECK(distinctLowBits > 100); // hay informacion en los 16 bits bajos
 }
+
+TEST_CASE("Resampler: latencyFrames es positiva tras procesar y 0 con uno invalido") {
+    Resampler valid(2, 44100, 48000, SampleFormat::PCM_S16);
+    REQUIRE(valid.valid());
+    // libsoxr arma el filtro con la primera llamada: antes de ella no hay retardo que medir.
+    const std::vector<std::int16_t> input(2 * 4096, 0);
+    std::vector<std::int16_t> output(2 * 8192, 0);
+    valid.process(input, output);
+    CHECK(valid.latencyFrames() > 0);
+    Resampler invalid(0, 44100, 48000, SampleFormat::PCM_S16);
+    CHECK(invalid.latencyFrames() == 0);
+}

@@ -220,3 +220,49 @@ TEST_CASE("dsp: activar la cadena en plena reproduccion no rompe el avance") {
     CHECK(pipeline.framesPlayed() == 20000);
     CHECK(outputPtr->captured().size() == RampDecoder(20000).data().size());
 }
+
+TEST_CASE("metricas: pipeline con resampler informa decode, resample y dsp") {
+    Rig off(1.0);
+    PipelineMetrics m;
+    {
+        RealtimePipeline pipeline;
+        pipeline.setDspChain(off.chain);
+        pipeline.configure(std::make_unique<RampDecoder>(44100),
+                           std::make_unique<PathOutput>(kExclusiveCapable, 48000u));
+        pipeline.setVolume(0.5f);
+        pipeline.start();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (pipeline.framesPlayed() < 44100 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        pipeline.stop();
+        m = pipeline.metrics();
+    }
+    CHECK(m.decode.calls > 0);
+    CHECK(m.decode.frames > 0);
+    CHECK(m.resample.frames > 0);
+    CHECK(m.resample.latencyFrames > 0);
+    CHECK(m.resample.cpuFraction > 0.0);
+    CHECK(m.resample.cpuFraction < 1.0);
+    CHECK(m.dsp.calls > 0); // el volumen 0.5 va por el camino en double
+}
+
+TEST_CASE("metricas: sin resampler y sin DSP activo esas etapas no cuentan") {
+    Rig off(1.0);
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(off.chain);
+    pipeline.configure(std::make_unique<RampDecoder>(20000),
+                       std::make_unique<PathOutput>(kExclusiveCapable));
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (pipeline.framesPlayed() < 20000 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pipeline.stop();
+    const auto m = pipeline.metrics();
+    CHECK(m.decode.calls > 0);
+    CHECK(m.resample.calls == 0);
+    CHECK(m.dsp.calls == 0);
+}

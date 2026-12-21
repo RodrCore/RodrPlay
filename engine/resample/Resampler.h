@@ -34,6 +34,11 @@ public:
     // pudo crear el estado interno.
     bool valid() const;
 
+    // Retardo del filtro, en frames de salida (soxr_delay), con datos fluyendo:
+    // 0 antes del primer process() (el filtro se arma ahi) y tras drain(), y
+    // 0 si no es valido. El pipeline lo lee tras el calentamiento de configure().
+    std::size_t latencyFrames() const;
+
     struct Result {
         std::size_t framesConsumed = 0;
         std::size_t framesProduced = 0;

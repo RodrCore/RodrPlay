@@ -30,6 +30,7 @@ public:
     std::uint64_t framesPlayed() const override;
     bool deviceLost() const override;
     PlaybackStatus status() const override;
+    PipelineMetrics metrics() const override;
     void setDspChain(std::shared_ptr<DspChain> chain) override { chain_ = std::move(chain); }
     void setVolume(float linear) override;
 
@@ -71,8 +72,12 @@ private:
     std::shared_ptr<DspChain> chain_;
     Quantizer quantizer_;
     std::vector<double> dspScratch_;
-    bool baseBitPerfect_ = false; // bit-perfect sin contar el DSP: con el, el volumen no actua
-    bool dspUsable_ = false;      // el formato de la fuente admite la cadena
+    bool baseBitPerfect_ = false;     // bit-perfect sin contar el DSP: con el, el volumen no actua
+    std::size_t resampleLatency_ = 0; // frames, medido tras el calentamiento
+    StageMetrics decodeMetrics_;      // lo escribe el hilo de decodificacion
+    StageMetrics resampleMetrics_;    // lo escribe el hilo de audio
+    StageMetrics dspMetrics_;         // idem
+    bool dspUsable_ = false;          // el formato de la fuente admite la cadena
     std::atomic<std::uint64_t> framesPlayed_{0};
 
     static constexpr std::size_t kDecodeChunkFrames = 4096;

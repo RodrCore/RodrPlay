@@ -5,6 +5,7 @@
 #include "engine/decoder/Decoder.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/PlaybackStatus.h"
+#include "engine/pipeline/StageMetrics.h"
 
 namespace rodrplay::engine {
 
@@ -50,6 +51,10 @@ public:
     // Estado real de la reproduccion configurada (bit-perfect o no, y por
     // que). Valido tras configure().
     virtual PlaybackStatus status() const { return {}; }
+
+    // CPU y latencia por etapa de la pista que suena (o sono). Seguro desde
+    // cualquier hilo; se reinicia en configure().
+    virtual PipelineMetrics metrics() const { return {}; }
 
     // Cadena DSP del usuario (EQ, ReplayGain...), compartida entre pistas y
     // propiedad de quien la crea. Llamar antes de configure(): configure() la

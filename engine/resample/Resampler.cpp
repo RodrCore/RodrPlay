@@ -2,6 +2,8 @@
 
 #include <soxr.h>
 
+#include <cmath>
+
 namespace rodrplay::engine {
 
 Resampler::Resampler(unsigned channels, unsigned inputRate, unsigned outputRate,
@@ -36,6 +38,12 @@ Resampler::~Resampler() {
 
 bool Resampler::valid() const {
     return soxr_ != nullptr;
+}
+
+std::size_t Resampler::latencyFrames() const {
+    return soxr_ == nullptr
+               ? 0
+               : static_cast<std::size_t>(std::llround(soxr_delay(static_cast<soxr_t>(soxr_))));
 }
 
 Resampler::Result Resampler::process(std::span<const std::int16_t> input,

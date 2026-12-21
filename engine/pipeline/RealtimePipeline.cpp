@@ -150,13 +150,26 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder,
     const std::size_t sampleBytes = std::max<std::size_t>(sampleFormatBytes(fmt.sampleFormat), 1);
     dspScratch_.assign(std::max(chunkBytes, resampledChunk_.size()) / sampleBytes, 0.0);
     quantizer_.reseed(0x9E3779B9u); // salida determinista por pista
+    decodeMetrics_.reset();
+    resampleMetrics_.reset();
+    dspMetrics_.reset();
     if (chain_) {
         chain_->prepare(outputFmt.sampleRate, fmt.channels);
     }
 
+    resampleLatency_ = resampler_ ? resampler_->latencyFrames() : 0;
+
     ring_ = std::make_unique<RingBuffer>(kRingCapacityBytes);
     pendingBytes_ = 0;
     framesPlayed_.store(0, std::memory_order_relaxed);
+}
+
+PipelineMetrics RealtimePipeline::metrics() const {
+    PipelineMetrics m;
+    m.decode = decodeMetrics_.snapshot(status_.source.sampleRate, 0);
+    m.resample = resampleMetrics_.snapshot(status_.source.sampleRate, resampleLatency_);
+    m.dsp = dspMetrics_.snapshot(status_.output.sampleRate, chain_ ? chain_->latencyFrames() : 0);
+    return m;
 }
 
 PlaybackStatus RealtimePipeline::status() const {
@@ -259,6 +272,7 @@ void RealtimePipeline::applyDsp(std::span<std::byte> data) {
     if (!chainOn && !volumeOn) {
         return;
     }
+    const auto started = std::chrono::steady_clock::now();
     const SampleFormat fmt = status_.source.sampleFormat;
     const unsigned channels = status_.source.channels;
     const std::size_t sampleBytes = sampleFormatBytes(fmt);
@@ -277,6 +291,7 @@ void RealtimePipeline::applyDsp(std::span<std::byte> data) {
         }
         quantizer_.quantize(samples, fmt, status_.source.validBits, bytes);
     }
+    dspMetrics_.record(std::chrono::steady_clock::now() - started, totalSamples / channels);
 }
 
 void RealtimePipeline::decodeLoop() {
@@ -285,7 +300,12 @@ void RealtimePipeline::decodeLoop() {
     // llego un stop(): al reanudar se escribe primero, sin perder audio.
     while (!stopRequested_.load(std::memory_order_relaxed)) {
         if (pendingBytes_ == 0) {
+            const auto started = std::chrono::steady_clock::now();
             const std::size_t bytesDecoded = decoder_->decode(std::span<std::byte>(decodeChunk_));
+            if (bytesDecoded > 0 && bytesPerFrame_ > 0) {
+                decodeMetrics_.record(std::chrono::steady_clock::now() - started,
+                                      bytesDecoded / bytesPerFrame_);
+            }
             if (bytesDecoded == 0) {
                 endOfStream_.store(true, std::memory_order_release);
                 return;
@@ -345,11 +365,14 @@ void RealtimePipeline::audioLoop() {
                     // nivel si hace falta fin de pista sin malloc (p. ej. gapless).
                     const std::size_t channels = status_.source.channels;
                     const std::size_t sampleBytes = sampleFormatBytes(status_.source.sampleFormat);
+                    const auto drainStart = std::chrono::steady_clock::now();
                     const std::size_t framesOut =
                         status_.source.sampleFormat == SampleFormat::PCM_S32
                             ? resampler_->drain(asSamples<std::int32_t>(std::span(resampledChunk_)))
                             : resampler_->drain(
                                   asSamples<std::int16_t>(std::span(resampledChunk_)));
+                    resampleMetrics_.record(std::chrono::steady_clock::now() - drainStart,
+                                            framesOut);
                     const std::size_t outBytes = framesOut * channels * sampleBytes;
                     applyDsp(std::span<std::byte>(resampledChunk_).first(outBytes));
                     writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
@@ -376,12 +399,15 @@ void RealtimePipeline::audioLoop() {
             const std::size_t framesIn = bytesRead / bytesPerFrame_;
             const std::span<const std::byte> inBytes =
                 std::span<const std::byte>(audioChunk_).first(framesIn * bytesPerFrame_);
+            const auto resampleStart = std::chrono::steady_clock::now();
             const auto result =
                 status_.source.sampleFormat == SampleFormat::PCM_S32
                     ? resampler_->process(asSamples<std::int32_t>(inBytes),
                                           asSamples<std::int32_t>(std::span(resampledChunk_)))
                     : resampler_->process(asSamples<std::int16_t>(inBytes),
                                           asSamples<std::int16_t>(std::span(resampledChunk_)));
+            resampleMetrics_.record(std::chrono::steady_clock::now() - resampleStart,
+                                    result.framesConsumed);
 
             const std::size_t outBytes = result.framesProduced * channels * sampleBytes;
             applyDsp(std::span<std::byte>(resampledChunk_).first(outBytes));
