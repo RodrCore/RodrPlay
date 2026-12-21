@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "engine/dsp/DspChain.h"
+#include "engine/dsp/EqStage.h"
 #include "tests/unit/pipeline_test_support.h"
 
 using namespace pipeline_test;
@@ -397,4 +398,169 @@ TEST_CASE("dsp: con resampler la cadena se prepara con la tasa de salida, no la 
     pipeline.configure(std::make_unique<RampDecoder>(100),
                        std::make_unique<PathOutput>(kExclusiveCapable, 48000u));
     CHECK(rig.scale->lastRate == 48000);
+}
+
+namespace {
+
+struct EqRig {
+    std::shared_ptr<DspChain> chain = std::make_shared<DspChain>();
+    EqStage* eq = nullptr;
+    EqRig() {
+        auto stage = std::make_unique<EqStage>();
+        eq = stage.get();
+        chain->add(std::move(stage));
+    }
+};
+
+EqSettings bassBoost(bool enabled = true, double gainDb = 6.0) {
+    EqSettings s;
+    s.enabled = enabled;
+    s.bands.push_back({FilterType::Peak, 200.0, gainDb, 1.0, true});
+    return s;
+}
+
+// Fuente de silencio digital exacto (S16, 44100 Hz, estereo).
+class ZeroDecoder final : public Decoder {
+public:
+    explicit ZeroDecoder(std::size_t frames) : frames_(frames) {}
+    bool open(const std::string&) override { return true; }
+    AudioFormat format() const override { return {44100, 2, SampleFormat::PCM_S16}; }
+    std::size_t decode(std::span<std::byte> out) override {
+        const std::size_t n = std::min(out.size(), frames_ * 4 - offset_);
+        std::memset(out.data(), 0, n);
+        offset_ += n;
+        return n;
+    }
+    bool seek(std::uint64_t) override { return true; }
+    std::uint64_t totalFrames() const override { return frames_; }
+    void close() override {}
+
+private:
+    std::size_t frames_;
+    std::size_t offset_ = 0;
+};
+
+// Se detiene tras `gateBytes` bytes hasta que el test lo suelta, para actuar
+// sobre el EQ en un punto conocido de la reproduccion.
+class GatedOutput final : public AudioOutput {
+public:
+    GatedOutput(AudioOutputPath path, std::size_t gateBytes) : path_(path), gateBytes_(gateBytes) {}
+    AudioOutputCapabilities queryCapabilities() const override { return {}; }
+    std::optional<unsigned> negotiateExclusiveRate(const AudioFormat&) const override {
+        return std::nullopt;
+    }
+    bool open(const AudioFormat& f, bool) override {
+        format_ = f;
+        return true;
+    }
+    AudioOutputPath path() const override { return path_; }
+    std::size_t write(std::span<const std::byte> frames) override {
+        if (!gated.load() && captured_.size() >= gateBytes_) {
+            gated.store(true);
+            while (!released.load()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        captured_.insert(captured_.end(), frames.begin(), frames.end());
+        return frames.size();
+    }
+    AudioFormat format() const override { return format_; }
+    void close() override {}
+    const std::vector<std::byte>& captured() const { return captured_; }
+    std::atomic<bool> gated{false};
+    std::atomic<bool> released{false};
+
+private:
+    AudioOutputPath path_;
+    std::size_t gateBytes_;
+    AudioFormat format_{};
+    std::vector<std::byte> captured_;
+};
+
+} // namespace
+
+TEST_CASE("eq: apagado, el pipeline no cambia ni un byte") {
+    EqRig rig;
+    CHECK(captureRamp(kExclusiveCapable, rig.chain, 1.0f) == RampDecoder(20000).data());
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(rig.chain);
+    pipeline.configure(std::make_unique<RampDecoder>(100),
+                       std::make_unique<PathOutput>(kExclusiveCapable));
+    CHECK(pipeline.status().bitPerfect);
+    CHECK_FALSE(pipeline.status().dspActive);
+}
+
+TEST_CASE("eq: plano y activado sigue siendo bit-perfect") {
+    EqRig rig;
+    auto flat = defaultTenBandEq();
+    flat.enabled = true;
+    rig.eq->setSettings(flat);
+    CHECK(captureRamp(kExclusiveCapable, rig.chain, 1.0f) == RampDecoder(20000).data());
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(rig.chain);
+    pipeline.configure(std::make_unique<RampDecoder>(100),
+                       std::make_unique<PathOutput>(kExclusiveCapable));
+    CHECK(pipeline.status().bitPerfect);
+}
+
+TEST_CASE("eq: activo quita bit-perfect y el estado lo dice") {
+    EqRig rig;
+    rig.eq->setSettings(bassBoost());
+    {
+        RealtimePipeline pipeline;
+        pipeline.setDspChain(rig.chain);
+        pipeline.configure(std::make_unique<RampDecoder>(100),
+                           std::make_unique<PathOutput>(kExclusiveCapable));
+        CHECK(pipeline.status().dspActive);
+        CHECK_FALSE(pipeline.status().bitPerfect);
+        CHECK(pipeline.status().exclusive);
+        CHECK(pipeline.status().volumeIgnored);
+    }
+    const auto at100 = captureRamp(kExclusiveCapable, rig.chain, 1.0f);
+    const auto at0 = captureRamp(kExclusiveCapable, rig.chain, 0.0f);
+    CHECK(at100 != RampDecoder(20000).data());
+    CHECK(at0.size() == at100.size());
+}
+
+TEST_CASE("eq: tras apagarlo en plena reproduccion la salida vuelve a ser identica a la fuente") {
+    constexpr std::size_t kFrames = 400000;
+    EqRig rig;
+    rig.eq->setSettings(bassBoost());
+    auto output = std::make_unique<GatedOutput>(kExclusiveCapable, 100000 * 4);
+    GatedOutput* out = output.get();
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(rig.chain);
+    pipeline.configure(std::make_unique<RampDecoder>(kFrames), std::move(output));
+    pipeline.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!out->gated.load() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(out->gated.load());
+    rig.eq->setSettings(bassBoost(false));
+    out->released.store(true);
+    while (pipeline.framesPlayed() < kFrames && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pipeline.stop();
+
+    const auto src = RampDecoder(kFrames).data();
+    const auto& got = out->captured();
+    REQUIRE(got.size() == src.size());
+    constexpr std::size_t kTail = 5000 * 4;
+    CHECK(std::equal(got.end() - kTail, got.end(), src.end() - kTail));
+    CHECK_FALSE(
+        std::equal(got.begin(), got.begin() + 100000 * 4, src.begin())); // el EQ si actuo antes
+    CHECK_FALSE(pipeline.status().dspActive);
+}
+
+TEST_CASE("eq: cambiar de pista reinicia los filtros") {
+    EqRig rig;
+    rig.eq->setSettings(bassBoost(true, 12.0));
+    (void)captureRamp(kShared, rig.chain, 1.0f);
+    const auto second = capture(std::make_unique<ZeroDecoder>(5000),
+                                std::make_unique<PathOutput>(kShared), rig.chain, 1.0f, 5000);
+    REQUIRE(second.size() == 5000 * 4);
+    CHECK(std::all_of(second.begin(), second.end(), [](std::byte b) { return b == std::byte{0}; }));
 }

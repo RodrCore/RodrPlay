@@ -22,6 +22,7 @@
 
 #include "engine/decoder/Decoder.h"
 #include "engine/dsp/DspChain.h"
+#include "engine/dsp/EqStage.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
 
@@ -234,6 +235,64 @@ TEST_CASE("el hilo de audio no reserva memoria con la cadena DSP activa y cambio
                     scale->setGain(flip ? 0.5 : 0.75);
                     pipeline.setVolume(flip ? 0.7f : 0.9f);
                     flip = !flip;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            });
+            gArmed.store(true);
+            while (pipeline.framesPlayed() < kFrames - 60000) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            gArmed.store(false);
+            wiggle.store(false);
+            control.join();
+            pipeline.stop();
+
+            INFO("tasa de salida " << outRate << (wide ? " (S32)" : " (S16)"));
+            CHECK(gAudioThreadAllocs.load() == 0);
+        }
+    }
+}
+
+TEST_CASE("el hilo de audio no reserva memoria con el EQ y cambios de ajustes en caliente") {
+    for (const bool wide : {false, true}) {
+        for (const unsigned outRate : {48000u, 192000u, 32000u}) {
+            constexpr std::size_t kFrames = 400000;
+            auto chain = std::make_shared<DspChain>();
+            auto eqOwned = std::make_unique<EqStage>();
+            EqStage* eq = eqOwned.get();
+            chain->add(std::move(eqOwned));
+
+            auto settings = defaultTenBandEq();
+            settings.enabled = true;
+            for (std::size_t i = 0; i < settings.bands.size(); ++i) {
+                settings.bands[i].gainDb = (i % 2 ? -5.0 : 6.0);
+            }
+            eq->setSettings(settings);
+
+            RealtimePipeline pipeline;
+            pipeline.setDspChain(chain);
+            pipeline.configure(std::make_unique<IrregularDecoder>(kFrames, wide),
+                               std::make_unique<DiscardingOutput>(outRate));
+            gAudioThreadAllocs.store(0);
+            pipeline.start();
+
+            while (pipeline.framesPlayed() < 20000) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            // Hilo de control: mueve ganancias y frecuencias y alterna el
+            // interruptor mientras suena (cada cambio publica coeficientes).
+            std::atomic<bool> wiggle{true};
+            std::thread control([&] {
+                unsigned n = 0;
+                while (wiggle.load()) {
+                    auto s = settings;
+                    for (std::size_t i = 0; i < s.bands.size(); ++i) {
+                        s.bands[i].gainDb = ((n + i) % 7) * 2.0 - 6.0;
+                        s.bands[i].freqHz *= 1.0 + 0.01 * static_cast<double>(n % 5);
+                    }
+                    s.enabled = (n % 40) < 30;
+                    eq->setSettings(s);
+                    ++n;
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
             });
