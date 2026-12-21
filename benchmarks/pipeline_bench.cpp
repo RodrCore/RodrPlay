@@ -89,9 +89,10 @@ private:
 };
 
 void printRow(const char* name, const StageSnapshot& s) {
-    std::printf("%-9s %9llu %9llu %10.3f %12.1f %9zu\n", name,
+    std::printf("%-9s %9llu %9llu %10.3f %12.1f %9zu %8.2f\n", name,
                 static_cast<unsigned long long>(s.calls), static_cast<unsigned long long>(s.frames),
-                s.cpuFraction * 100.0, static_cast<double>(s.maxNs) / 1000.0, s.latencyFrames);
+                s.cpuFraction * 100.0, static_cast<double>(s.maxNs) / 1000.0, s.latencyFrames,
+                s.latencyMs);
 }
 
 } // namespace
@@ -139,8 +140,8 @@ int main(int argc, char** argv) {
                 "(%.0fx tiempo real)\n",
                 rate, status.output.sampleRate, volume, seconds, wall, seconds / wall);
     const auto m = pipeline.metrics();
-    std::printf("%-9s %9s %9s %10s %12s %9s\n", "etapa", "llamadas", "frames", "CPU %",
-                "max us/llam", "latencia");
+    std::printf("%-9s %9s %9s %10s %12s %9s %8s\n", "etapa", "llamadas", "frames", "CPU %",
+                "max us/llam", "lat.fr", "lat.ms");
     printRow("decode", m.decode);
     printRow("resample", m.resample);
     printRow("dsp", m.dsp);

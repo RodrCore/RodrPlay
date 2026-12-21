@@ -50,10 +50,10 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
 
   | fuente → salida | volumen | resample CPU | dsp CPU | latencia del resampler |
   |---|---|---|---|---|
-  | 44,1 → 96 kHz | 1,0 (DSP apagado) | 0,15 % | — | 1584 frames |
-  | 44,1 → 96 kHz | 0,5 | 0,10 % | 0,09 % | 1584 frames |
+  | 44,1 → 96 kHz | 1,0 (DSP apagado) | 0,15 % | — | 16,5 ms (1584 frames de salida) |
+  | 44,1 → 96 kHz | 0,5 | 0,10 % | 0,09 % | 16,5 ms |
   | 96 kHz nativo | 1,0 (DSP apagado) | — | — | — |
   | 96 kHz nativo | 0,5 | — | 0,11 % | — |
-  | 44,1 → 192 kHz | 0,5 | 0,31 % | 0,29 % | 2670 frames |
+  | 44,1 → 192 kHz | 0,5 | 0,31 % | 0,29 % | 13,9 ms (2670 frames de salida) |
 
-  Decodificación sintética: 0,01 %. El procesamiento corre unos 160–330 veces más rápido que el tiempo real. Los números varían unas décimas de punto entre corridas. **Android sin medir:** no había teléfono conectado por adb; el banco sí compila para arm64 (API 26). Pendiente: copiar `pipeline_bench` a `/data/local/tmp`, ejecutarlo con los mismos parámetros y anotar la tabla. La cifra de la cadena completa a 192 kHz queda para la parte B (EQ).
+  La latencia del resampler está medida en frames de salida y aquí se da también en milisegundos (el banco imprime ambas). Decodificación sintética: 0,01 %. El procesamiento corre unos 160–330 veces más rápido que el tiempo real. Los números varían unas décimas de punto entre corridas. **Android sin medir:** no había teléfono conectado por adb; el banco sí compila para arm64 (API 26). Pendiente: copiar `pipeline_bench` a `/data/local/tmp`, ejecutarlo con los mismos parámetros y anotar la tabla. La cifra de la cadena completa a 192 kHz queda para la parte B (EQ).

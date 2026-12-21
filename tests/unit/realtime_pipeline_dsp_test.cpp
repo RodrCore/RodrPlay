@@ -266,6 +266,8 @@ TEST_CASE("metricas: pipeline con resampler informa decode, resample y dsp") {
     CHECK(m.decode.frames > 0);
     CHECK(m.resample.frames > 0);
     CHECK(m.resample.latencyFrames > 0);
+    CHECK(m.resample.latencyMs > 0.0);
+    CHECK(m.resample.frames == 44100); // frames de la fuente consumidos; el drain no suma
     CHECK(m.resample.cpuFraction > 0.0);
     CHECK(m.resample.cpuFraction < 1.0);
     CHECK(m.dsp.calls > 0); // el volumen 0.5 va por el camino en double
@@ -386,4 +388,13 @@ TEST_CASE("dsp: el hilo de audio recibe siempre frames enteros (3, 5 y 6 canales
         CHECK(pipeline.framesPlayed() == kFrames);
         CHECK_FALSE(stage->misaligned.load());
     }
+}
+
+TEST_CASE("dsp: con resampler la cadena se prepara con la tasa de salida, no la de la fuente") {
+    Rig rig(0.5);
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(rig.chain);
+    pipeline.configure(std::make_unique<RampDecoder>(100),
+                       std::make_unique<PathOutput>(kExclusiveCapable, 48000u));
+    CHECK(rig.scale->lastRate == 48000);
 }

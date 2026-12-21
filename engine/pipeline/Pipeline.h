@@ -49,11 +49,14 @@ public:
     virtual bool deviceLost() const { return false; }
 
     // Estado real de la reproduccion configurada (bit-perfect o no, y por
-    // que). Valido tras configure().
+    // que). Valido tras configure(). Llamar desde el hilo de control (el que
+    // llama configure()): lo que cambia durante la reproduccion se lee de
+    // atomicos, el resto es fijo desde configure().
     virtual PlaybackStatus status() const { return {}; }
 
-    // CPU y latencia por etapa de la pista que suena (o sono). Seguro desde
-    // cualquier hilo; se reinicia en configure().
+    // CPU y latencia por etapa de la pista que suena (o sono). Los contadores
+    // son atomicos; igual que status(), se lee desde el hilo de control. Se
+    // reinicia en configure().
     virtual PipelineMetrics metrics() const { return {}; }
 
     // Cadena DSP del usuario (EQ, ReplayGain...), compartida entre pistas y

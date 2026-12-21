@@ -21,6 +21,13 @@ TEST_CASE("metricas: record acumula y cpuFraction es tiempo / duracion del audio
     CHECK(snap.latencyFrames == 7);
 }
 
+TEST_CASE("metricas: la latencia en ms usa la tasa en que esta medida") {
+    StageMetrics metrics;
+    CHECK(metrics.snapshot(48000, 48).latencyMs == doctest::Approx(1.0));
+    // 96 frames medidos a 96 kHz (tasa de salida) en una etapa que cuenta a 48 kHz.
+    CHECK(metrics.snapshot(48000, 96, 96000).latencyMs == doctest::Approx(1.0));
+}
+
 TEST_CASE("metricas: sin frames cpuFraction es 0") {
     StageMetrics metrics;
     CHECK(metrics.snapshot(48000, 0).cpuFraction == 0.0);

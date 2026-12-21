@@ -168,7 +168,9 @@ void RealtimePipeline::configure(std::unique_ptr<Decoder> decoder,
 PipelineMetrics RealtimePipeline::metrics() const {
     PipelineMetrics m;
     m.decode = decodeMetrics_.snapshot(status_.source.sampleRate, 0);
-    m.resample = resampleMetrics_.snapshot(status_.source.sampleRate, resampleLatency_);
+    // soxr da su retardo en frames de salida.
+    m.resample = resampleMetrics_.snapshot(status_.source.sampleRate, resampleLatency_,
+                                           status_.output.sampleRate);
     m.dsp = dspMetrics_.snapshot(status_.output.sampleRate, chain_ ? chain_->latencyFrames() : 0);
     return m;
 }
@@ -377,8 +379,8 @@ void RealtimePipeline::audioLoop() {
                             ? resampler_->drain(asSamples<std::int32_t>(std::span(resampledChunk_)))
                             : resampler_->drain(
                                   asSamples<std::int16_t>(std::span(resampledChunk_)));
-                    resampleMetrics_.record(std::chrono::steady_clock::now() - drainStart,
-                                            framesOut);
+                    // Frames 0: el drain no consume fuente (su cola es el retardo del filtro).
+                    resampleMetrics_.record(std::chrono::steady_clock::now() - drainStart, 0);
                     const std::size_t outBytes = framesOut * channels * sampleBytes;
                     applyDsp(std::span<std::byte>(resampledChunk_).first(outBytes));
                     writeAll(std::span<const std::byte>(resampledChunk_).first(outBytes));
