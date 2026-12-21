@@ -31,6 +31,7 @@ Estado actual: Etapas 0, 1, 2, 2b y 3 cerradas. Etapa 0 (Cimientos) y Etapa 1 (M
 - Time-stretch de podcasts con Rubber Band o SoundTouch (Etapa 6).
 - Gestión de dependencias: paquetes del sistema para el host + scripts propios en `tools/` para Android/NDK, sin vcpkg ni Conan (`docs/adr/001-gestion-de-dependencias.md`).
 - Framework de pruebas: doctest, vendorizado en `third_party/doctest/` (`docs/adr/002-framework-de-pruebas.md`).
+- Cadena DSP en `double` entre el resampler y la salida, dithering TPDF al final, orden y parámetros por atómicos (`docs/adr/003-cadena-dsp-en-double-y-dithering.md`).
 
 ## Límites reconocidos
 
