@@ -85,3 +85,13 @@ TEST_CASE("texto de estado: dispositivo perdido lo dice y no promete bit-perfect
     CHECK(text.headline != "Bit-perfect");
     CHECK(text.volumeHint.empty());
 }
+
+TEST_CASE("texto de estado: DSP activo se explica como motivo") {
+    PlaybackStatus s = bitPerfectStatus();
+    s.bitPerfect = false;
+    s.dspActive = true;
+    const auto text = describeStatus(s, /*hasTrack=*/true);
+    CHECK(text.headline == "No bit-perfect");
+    CHECK(contains(text.detail, "procesamiento"));
+    CHECK(text.volumeHint.empty()); // el volumen de la app funciona
+}

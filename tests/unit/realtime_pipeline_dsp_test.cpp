@@ -140,11 +140,20 @@ TEST_CASE("dsp: etapa activa en exclusivo cambia la senal y quita bit-perfect") 
     CHECK(anyDifferent);
 }
 
-TEST_CASE("dsp: el volumen sigue ignorado en bit-perfect con DSP activo") {
+TEST_CASE("dsp: con DSP activo en exclusivo el volumen actua (ya no es bit-perfect)") {
     Rig rig(0.5);
     const auto at100 = captureRamp(kExclusiveCapable, rig.chain, 1.0f);
     const auto at0 = captureRamp(kExclusiveCapable, rig.chain, 0.0f);
-    CHECK(at0 == at100);
+    CHECK(at0 != at100);
+    // Tras la rampa inicial, volumen 0 es silencio digital.
+    for (std::size_t i = 20000; i < 20400; ++i) {
+        CHECK(sampleAt(at0, i) == 0);
+    }
+}
+
+TEST_CASE("dsp: sin DSP activo en exclusivo el volumen sigue ignorado (bit-perfect)") {
+    Rig rig(1.0);
+    CHECK(captureRamp(kExclusiveCapable, rig.chain, 0.0f) == RampDecoder(20000).data());
 }
 
 TEST_CASE("dsp: con resampler tambien procesa la cola (drain)") {

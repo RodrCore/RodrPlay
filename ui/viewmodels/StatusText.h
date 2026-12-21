@@ -57,6 +57,9 @@ inline StatusText describeStatus(const engine::PlaybackStatus& status, bool hasT
     if (status.bitDepthReduced) {
         addReason("fuente de más de 16 bits recortada a 16 bits");
     }
+    if (status.dspActive) {
+        addReason("procesamiento de señal activo (ecualizador o efectos)");
+    }
     return text;
 }
 

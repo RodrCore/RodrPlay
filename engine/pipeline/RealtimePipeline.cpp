@@ -268,7 +268,9 @@ void RealtimePipeline::applyDsp(std::span<std::byte> data) {
         return;
     }
     const bool chainOn = chain_ && chain_->isActive();
-    const bool volumeOn = !baseBitPerfect_ && volume_.isActive();
+    // El volumen solo actua si la senal no es bit-perfect: sin camino exacto, o
+    // con una etapa activa (entonces ya se procesa y el estado lo dice).
+    const bool volumeOn = (!baseBitPerfect_ || chainOn) && volume_.isActive();
     if (!chainOn && !volumeOn) {
         return;
     }

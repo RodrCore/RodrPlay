@@ -39,6 +39,7 @@ bool PlayerController::play(const std::string& path) {
         pipeline_->stop();
     }
     pipeline_ = std::make_unique<engine::RealtimePipeline>();
+    pipeline_->setDspChain(dspChain_);
     pipeline_->configure(std::move(decoder), outputFactory_());
     pipeline_->setVolume(volume_);
     pipeline_->start();
