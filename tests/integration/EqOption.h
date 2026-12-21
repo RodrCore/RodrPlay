@@ -15,11 +15,14 @@ namespace rodrplay::harness {
 
 // nullptr si el archivo no existe o no se entiende (ya avisado por stderr).
 inline std::shared_ptr<engine::DspChain> makeEqChain(const std::string& path) {
-    engine::EqSettings settings;
-    if (core::loadEq(path, settings) != core::EqLoad::Ok) {
+    // readEq no mueve nada: un preset mal escrito (p. ej. uno versionado en
+    // tools/eq-presets) se queda donde esta.
+    auto loaded = core::readEq(path);
+    if (!loaded) {
         std::fprintf(stderr, "--eq: no se pudo leer un EQ valido de %s\n", path.c_str());
         return nullptr;
     }
+    engine::EqSettings settings = *loaded;
     settings.enabled = true;
     auto eq = std::make_unique<engine::EqStage>();
     eq->setSettings(settings);

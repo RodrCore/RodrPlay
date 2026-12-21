@@ -55,8 +55,10 @@ public:
     // no se entiende lo aparta como "<ruta>.invalid" y deja el EQ por defecto).
     void setEqPath(std::filesystem::path path);
     engine::EqSettings eqSettings() const { return eq_->settings(); }
-    // Aplica en caliente y guarda si hay ruta.
-    void setEqSettings(const engine::EqSettings& settings);
+    // Aplica en caliente. Con persist guarda de inmediato si hay ruta; sin
+    // persist (arrastre de un control) la UI llama a saveEqSettings() al soltar.
+    void setEqSettings(const engine::EqSettings& settings, bool persist = true);
+    void saveEqSettings();
 
 private:
     static std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path);

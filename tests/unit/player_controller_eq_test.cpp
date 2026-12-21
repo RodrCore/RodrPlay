@@ -87,3 +87,15 @@ TEST_CASE("controlador EQ: cambiar de pista conserva los ajustes") {
     CHECK(controller.eqSettings() == engine::sanitize(boost()));
     CHECK(controller.playbackStatus().dspActive);
 }
+
+TEST_CASE("controlador EQ: sin persistir no escribe hasta saveEqSettings") {
+    TempDir dir("deferred");
+    const auto path = dir.path / "eq.cfg";
+    auto controller = makeController();
+    controller.setEqPath(path);
+    controller.setEqSettings(boost(), /*persist=*/false);
+    CHECK_FALSE(fs::exists(path));
+    CHECK(controller.eqSettings().enabled);
+    controller.saveEqSettings();
+    CHECK(fs::exists(path));
+}

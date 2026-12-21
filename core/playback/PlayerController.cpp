@@ -102,8 +102,14 @@ void PlayerController::setEqPath(std::filesystem::path path) {
     }
 }
 
-void PlayerController::setEqSettings(const engine::EqSettings& settings) {
+void PlayerController::setEqSettings(const engine::EqSettings& settings, bool persist) {
     eq_->setSettings(settings);
+    if (persist) {
+        saveEqSettings();
+    }
+}
+
+void PlayerController::saveEqSettings() {
     if (!eqPath_.empty()) {
         saveEq(eqPath_, eq_->settings());
     }

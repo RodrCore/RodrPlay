@@ -118,3 +118,27 @@ TEST_CASE("almacen EQ: archivo invalido se aparta, no se sobrescribe") {
     CHECK(readText(fs::path(path).concat(".invalid")) == "basura uno");
     CHECK(readText(fs::path(path).concat(".invalid.1")) == "basura dos");
 }
+
+TEST_CASE("almacen EQ: un archivo valido que no se puede leer no se aparta") {
+    TempDir dir("unreadable");
+    const auto path = dir.path / "eq.cfg";
+    REQUIRE(core::saveEq(path, sample()));
+    // Un directorio con ese nombre no se lee como archivo, pero tampoco es basura nuestra.
+    const auto dirPath = dir.path / "eqdir";
+    fs::create_directories(dirPath);
+    engine::EqSettings out;
+    core::loadEq(dirPath, out);
+    CHECK(fs::exists(dirPath));
+    CHECK_FALSE(fs::exists(fs::path(dirPath).concat(".invalid")));
+}
+
+TEST_CASE("almacen EQ: leer sin mover el archivo") {
+    TempDir dir("readonly");
+    const auto path = dir.path / "eq.cfg";
+    writeText(path, "basura");
+    CHECK_FALSE(core::readEq(path).has_value());
+    CHECK(fs::exists(path));
+    CHECK_FALSE(fs::exists(fs::path(path).concat(".invalid")));
+    REQUIRE(core::saveEq(path, sample()));
+    CHECK(core::readEq(path).value() == sample());
+}

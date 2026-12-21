@@ -9,6 +9,7 @@ namespace rodrplay::ui {
 
 namespace {
 constexpr int kPositionPollMs = 200;
+constexpr int kEqSaveDelayMs = 500;
 const QStringList kSupportedExtensions = {"*.wav", "*.mp3", "*.flac", "*.m4a", "*.aac"};
 } // namespace
 
@@ -28,10 +29,19 @@ PlayerViewModel::PlayerViewModel(core::PlayerController::OutputFactory outputFac
         }
     });
     positionTimer_.start(kPositionPollMs);
+    eqSaveTimer_.setSingleShot(true);
+    eqSaveTimer_.setInterval(kEqSaveDelayMs);
+    connect(&eqSaveTimer_, &QTimer::timeout, this, [this] { controller_.saveEqSettings(); });
     controller_.setEqPath(QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation))
                               .filePath("eq.cfg")
                               .toStdString());
     refreshFiles();
+}
+
+PlayerViewModel::~PlayerViewModel() {
+    if (eqSaveTimer_.isActive()) {
+        controller_.saveEqSettings();
+    }
 }
 
 QString PlayerViewModel::mediaDir() const {
@@ -84,8 +94,13 @@ bool PlayerViewModel::volumeEnabled() const {
     return !status.bitPerfect && !status.volumeIgnored;
 }
 
-void PlayerViewModel::applyEq(const engine::EqSettings& settings) {
-    controller_.setEqSettings(settings);
+void PlayerViewModel::applyEq(const engine::EqSettings& settings, bool persistNow) {
+    controller_.setEqSettings(settings, persistNow);
+    if (persistNow) {
+        eqSaveTimer_.stop();
+    } else {
+        eqSaveTimer_.start(); // reinicia: guarda 500 ms despues del ultimo paso
+    }
     emit eqChanged();
     emit statusChanged();
     // El fundido de 10 ms al apagar o encender termina un instante despues:
@@ -96,7 +111,7 @@ void PlayerViewModel::applyEq(const engine::EqSettings& settings) {
 void PlayerViewModel::setEqEnabled(bool enabled) {
     auto settings = controller_.eqSettings();
     settings.enabled = enabled;
-    applyEq(settings);
+    applyEq(settings, true);
 }
 
 QVariantList PlayerViewModel::eqGains() const {
@@ -123,13 +138,13 @@ void PlayerViewModel::setEqGain(int band, qreal db) {
         settings.bands.push_back(defaults.bands[settings.bands.size()]);
     }
     settings.bands[static_cast<std::size_t>(band)].gainDb = std::clamp(db, -12.0, 12.0);
-    applyEq(settings);
+    applyEq(settings, false);
 }
 
 void PlayerViewModel::resetEq() {
     auto settings = engine::defaultTenBandEq();
     settings.enabled = controller_.eqSettings().enabled;
-    applyEq(settings);
+    applyEq(settings, true);
 }
 
 void PlayerViewModel::setVolume(qreal linear) {

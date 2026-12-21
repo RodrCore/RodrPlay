@@ -37,6 +37,7 @@ class PlayerViewModel : public QObject {
 public:
     explicit PlayerViewModel(core::PlayerController::OutputFactory outputFactory,
                              QObject* parent = nullptr);
+    ~PlayerViewModel() override;
 
     bool isPlaying() const;
     QString currentFile() const { return currentFile_; }
@@ -75,7 +76,7 @@ signals:
 
 private:
     StatusText statusText() const;
-    void applyEq(const engine::EqSettings& settings);
+    void applyEq(const engine::EqSettings& settings, bool persistNow);
 
     QString mediaDir() const;
 
@@ -83,6 +84,7 @@ private:
     QString currentFile_;
     QStringList files_;
     QTimer positionTimer_;
+    QTimer eqSaveTimer_; // guarda al soltar un control, no en cada paso del arrastre
     bool lastPlaying_ = false;
     bool lastLost_ = false;
 };
