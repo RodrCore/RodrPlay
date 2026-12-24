@@ -35,6 +35,10 @@ PlayerViewModel::PlayerViewModel(core::PlayerController::OutputFactory outputFac
     controller_.setEqPath(QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation))
                               .filePath("eq.cfg")
                               .toStdString());
+    controller_.setReplayGainPath(
+        QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation))
+            .filePath("rg.cfg")
+            .toStdString());
     refreshFiles();
 }
 
@@ -106,6 +110,18 @@ void PlayerViewModel::applyEq(const engine::EqSettings& settings, bool persistNo
     // El fundido de 10 ms al apagar o encender termina un instante despues:
     // el estado (bit-perfect o no) se vuelve a leer entonces.
     QTimer::singleShot(100, this, &PlayerViewModel::statusChanged);
+}
+
+void PlayerViewModel::setReplayGainMode(int mode) {
+    if (mode < 0 || mode > static_cast<int>(engine::ReplayGainMode::Album)) {
+        return;
+    }
+    auto settings = controller_.replayGainSettings();
+    settings.mode = static_cast<engine::ReplayGainMode>(mode);
+    controller_.setReplayGainSettings(settings);
+    emit replayGainModeChanged();
+    emit statusChanged();
+    QTimer::singleShot(100, this, &PlayerViewModel::statusChanged); // fin de la rampa
 }
 
 void PlayerViewModel::setEqEnabled(bool enabled) {

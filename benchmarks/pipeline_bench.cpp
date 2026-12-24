@@ -22,6 +22,7 @@
 #include "engine/decoder/Decoder.h"
 #include "engine/dsp/DspChain.h"
 #include "engine/dsp/EqStage.h"
+#include "engine/dsp/ReplayGainStage.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
 
@@ -107,6 +108,7 @@ int main(int argc, char** argv) {
     unsigned outRate = 0;
     float volume = 1.0f;
     unsigned eqBands = 0;
+    double rgDb = 0.0;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string key = argv[i];
         const char* value = argv[i + 1];
@@ -118,6 +120,8 @@ int main(int argc, char** argv) {
             outRate = static_cast<unsigned>(std::atoi(value));
         } else if (key == "--volume") {
             volume = static_cast<float>(std::atof(value));
+        } else if (key == "--rg-db") {
+            rgDb = std::atof(value);
         } else if (key == "--eq-bands") {
             eqBands = std::min(10u, static_cast<unsigned>(std::atoi(value)));
         } else {
@@ -127,16 +131,24 @@ int main(int argc, char** argv) {
     }
 
     RealtimePipeline pipeline;
-    if (eqBands > 0) {
+    if (eqBands > 0 || rgDb != 0.0) {
         auto chain = std::make_shared<DspChain>();
-        auto eq = std::make_unique<EqStage>();
-        auto settings = defaultTenBandEq();
-        settings.enabled = true;
-        for (unsigned i = 0; i < eqBands; ++i) {
-            settings.bands[i].gainDb = (i % 2 == 0) ? 6.0 : -6.0;
+        if (rgDb != 0.0) {
+            auto rg = std::make_unique<ReplayGainStage>();
+            rg->setSettings({ReplayGainMode::Track, 0.0, false});
+            rg->setTrack({{rgDb, {}}, {}});
+            chain->add(std::move(rg));
         }
-        eq->setSettings(settings);
-        chain->add(std::move(eq));
+        if (eqBands > 0) {
+            auto eq = std::make_unique<EqStage>();
+            auto settings = defaultTenBandEq();
+            settings.enabled = true;
+            for (unsigned i = 0; i < eqBands; ++i) {
+                settings.bands[i].gainDb = (i % 2 == 0) ? 6.0 : -6.0;
+            }
+            eq->setSettings(settings);
+            chain->add(std::move(eq));
+        }
         pipeline.setDspChain(chain);
     }
     auto decoder = std::make_unique<SineDecoder>(rate, seconds);
@@ -155,9 +167,11 @@ int main(int argc, char** argv) {
     pipeline.stop();
 
     const auto status = pipeline.status();
-    std::printf("fuente %u Hz 24 bits -> salida %u Hz, volumen %.2f, EQ %u bandas, %.0f s de audio "
+    std::printf("fuente %u Hz 24 bits -> salida %u Hz, volumen %.2f, EQ %u bandas, ReplayGain %.1f "
+                "dB, %.0f s de audio "
                 "en %.2f s (%.0fx tiempo real)\n",
-                rate, status.output.sampleRate, volume, eqBands, seconds, wall, seconds / wall);
+                rate, status.output.sampleRate, volume, eqBands, rgDb, seconds, wall,
+                seconds / wall);
     const auto m = pipeline.metrics();
     std::printf("%-9s %9s %9s %10s %12s %9s %8s\n", "etapa", "llamadas", "frames", "CPU %",
                 "max us/llam", "lat.fr", "lat.ms");

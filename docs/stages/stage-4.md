@@ -37,7 +37,7 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
 - [x] Dithering verificado con pruebas: se aplica solo al reducir profundidad de bits, nunca en bit-perfect. (Parte A.)
 - [x] EQ: la respuesta en frecuencia medida de cada tipo de filtro coincide con la teórica (±0.1 dB). (Parte B: `EqStage` medido con senoides a 44,1, 48 y 96 kHz, filtro por filtro y con la cascada de 10 bandas.)
 - [ ] EQ confirmado al oído en Linux, Windows y Android, con los ajustes conservados al reiniciar la app. (Código listo en la parte B; falta escucharlo: ver "Qué escuchar" en las notas.)
-- [ ] ReplayGain: pruebas con archivos de referencia etiquetados (FLAC, MP3, M4A), en los modos pista y álbum, y sin recorte cuando la protección está activa.
+- [x] ReplayGain: pruebas con archivos de referencia etiquetados (FLAC, MP3, M4A), en los modos pista y álbum, y sin recorte cuando la protección está activa. (2026-12-24, ADR-005.)
 - [ ] Sin chasquido al pausar y reanudar, confirmado al oído en modo exclusivo.
 - [ ] DSF y DFF: pruebas de decodificación con archivos de referencia (generados por un script, FFmpeg no codifica DSD) y reproducción en PCM confirmada al oído en Linux y Android.
 - [ ] DoP: pruebas bit a bit del empaquetado (marcadores y orden de bits, desde DSF y DFF). **No cuenta como probado en hardware.**
@@ -95,3 +95,9 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
   | 96 → 192 kHz (12 corridas) | 0,55 % | 0,30 % → 2,2 % | 3,4–7,7 ms (8–18 % del bloque de 42,7 ms) |
 
   La media queda muy por debajo del 10 %, pero en 96 → 192 kHz la peor llamada lo supera en algunas corridas. El banco mide tiempo de reloj en un proceso sin prioridad de audio, así que los picos probablemente incluyen interrupciones del sistema (no verificado). Decisión del dueño (2026-12-24): el 10 % se mide sobre la media, así que la cadena completa cumple en el teléfono.
+
+- 2026-12-24 — **Parte C: ReplayGain** (ADR-005). Con pruebas: lectura de FLAC, MP3 y M4A (`tools/make-replaygain-fixtures.py`), modos pista y álbum, protección contra recorte, archivo sin etiquetas o modo apagado = bytes intactos, sin reservas en el hilo de audio al cambiar de modo. La lectura se comprobó también en el teléfono con el FFmpeg n9.1 de Android (los tres formatos). No se ha escuchado ni se ha probado el selector de la app a mano. Los fades quedan para un plan aparte.
+
+  CPU con la cadena completa (ReplayGain −6 dB, 10 bandas, volumen 0,5, 96 → 192 kHz, 60 s): Linux, dsp 1,17 %; POCO X6 Pro, dsp 2,0 % de media (3 corridas, peor llamada 1,3–7,7 ms).
+
+- 2026-12-24 — `alsa_backend_tests` falla en la máquina de desarrollo cuando PipeWire tiene ocupada la tarjeta 0 (la prueba de tasa no nativa necesita abrirla en exclusiva). No es un fallo del código; la prueba debería saltarse en ese caso.

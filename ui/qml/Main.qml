@@ -100,6 +100,18 @@ ApplicationWindow {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            Label { text: "ReplayGain" }
+            ComboBox {
+                Layout.fillWidth: true
+                model: ["Apagado", "Pista", "Álbum"]
+                currentIndex: playerViewModel.replayGainMode
+                onActivated: (index) => playerViewModel.replayGainMode = index
+                Accessible.name: "Modo de ReplayGain"
+            }
+        }
+
         // Ecualizador (Etapa 4): 10 bandas de una octava, +-12 dB. Frecuencia,
         // Q y tipo de filtro se editan en eq.cfg (ver docs/stages/stage-4.md).
         ColumnLayout {

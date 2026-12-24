@@ -73,8 +73,12 @@ int main(int argc, char** argv) {
 
     std::string deviceArg;
     std::optional<engine::SampleFormat> container; // --container 24|32: fuerza el ensanche
+    std::string rgMode;                            // --rg track|album
     std::string eqPath;                            // --eq <archivo>: EQ desde un archivo de ajustes
     for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--rg" && i + 1 < argc) {
+            rgMode = argv[++i];
+        }
         if (std::string(argv[i]) == "--eq" && i + 1 < argc) {
             eqPath = argv[++i];
         }
@@ -137,12 +141,8 @@ int main(int argc, char** argv) {
     }
 
     engine::RealtimePipeline pipeline;
-    if (!eqPath.empty()) {
-        const auto chain = rodrplay::harness::makeEqChain(eqPath);
-        if (!chain) {
-            return 1;
-        }
-        pipeline.setDspChain(chain);
+    if (!rodrplay::harness::setupDsp(pipeline, *decoder, eqPath, rgMode)) {
+        return 1;
     }
     pipeline.configure(std::move(decoder), std::move(output));
     {

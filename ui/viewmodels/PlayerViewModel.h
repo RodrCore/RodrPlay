@@ -33,6 +33,9 @@ class PlayerViewModel : public QObject {
     Q_PROPERTY(bool eqEnabled READ eqEnabled WRITE setEqEnabled NOTIFY eqChanged)
     Q_PROPERTY(QVariantList eqGains READ eqGains NOTIFY eqChanged)
     Q_PROPERTY(QStringList eqLabels READ eqLabels CONSTANT)
+    // ReplayGain: 0 apagado, 1 pista, 2 album. Preamp y proteccion en rg.cfg.
+    Q_PROPERTY(
+        int replayGainMode READ replayGainMode WRITE setReplayGainMode NOTIFY replayGainModeChanged)
 
 public:
     explicit PlayerViewModel(core::PlayerController::OutputFactory outputFactory,
@@ -57,6 +60,9 @@ public:
     QVariantList eqGains() const;
     QStringList eqLabels() const;
 
+    int replayGainMode() const { return static_cast<int>(controller_.replayGainSettings().mode); }
+    void setReplayGainMode(int mode);
+
     Q_INVOKABLE void setEqGain(int band, qreal db);
     Q_INVOKABLE void resetEq();
     Q_INVOKABLE void refreshFiles();
@@ -73,6 +79,7 @@ signals:
     void statusChanged();
     void volumeChanged();
     void eqChanged();
+    void replayGainModeChanged();
 
 private:
     StatusText statusText() const;
