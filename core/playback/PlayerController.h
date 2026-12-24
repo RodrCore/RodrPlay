@@ -8,6 +8,7 @@
 #include "engine/dsp/DspChain.h"
 #include "engine/dsp/EqSettings.h"
 #include "engine/dsp/EqStage.h"
+#include "engine/dsp/ReplayGainStage.h"
 #include "engine/format/AudioFormat.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
@@ -60,6 +61,12 @@ public:
     void setEqSettings(const engine::EqSettings& settings, bool persist = true);
     void saveEqSettings();
 
+    // ReplayGain: mismo criterio de archivo que el EQ. Los ajustes se aplican
+    // en caliente y se guardan de inmediato.
+    void setReplayGainPath(std::filesystem::path path);
+    engine::ReplayGainSettings replayGainSettings() const { return replayGain_->settings(); }
+    void setReplayGainSettings(const engine::ReplayGainSettings& settings);
+
 private:
     static std::unique_ptr<engine::Decoder> makeDecoder(const std::string& path);
 
@@ -72,6 +79,8 @@ private:
     std::shared_ptr<engine::DspChain> dspChain_ = std::make_shared<engine::DspChain>();
     engine::EqStage* eq_ = nullptr; // propiedad de dspChain_
     std::filesystem::path eqPath_;
+    engine::ReplayGainStage* replayGain_ = nullptr; // propiedad de dspChain_
+    std::filesystem::path replayGainPath_;
 };
 
 } // namespace rodrplay::core

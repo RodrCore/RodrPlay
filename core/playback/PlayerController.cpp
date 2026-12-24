@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "core/storage/EqSettingsStore.h"
+#include "core/storage/ReplayGainStore.h"
 #include "engine/decoder/FFmpegDecoder.h"
 #include "engine/decoder/WavDecoder.h"
 
@@ -11,6 +12,10 @@ namespace rodrplay::core {
 
 PlayerController::PlayerController(OutputFactory outputFactory)
     : outputFactory_(std::move(outputFactory)) {
+    // El orden de alta es el orden de proceso: ReplayGain antes del EQ.
+    auto replayGain = std::make_unique<engine::ReplayGainStage>();
+    replayGain_ = replayGain.get();
+    dspChain_->add(std::move(replayGain));
     auto eq = std::make_unique<engine::EqStage>();
     eq_ = eq.get();
     dspChain_->add(std::move(eq));
@@ -44,6 +49,7 @@ bool PlayerController::play(const std::string& path) {
     if (pipeline_) {
         pipeline_->stop();
     }
+    replayGain_->setTrack(decoder->replayGain()); // ya sin hilo de audio
     pipeline_ = std::make_unique<engine::RealtimePipeline>();
     pipeline_->setDspChain(dspChain_);
     pipeline_->configure(std::move(decoder), outputFactory_());
@@ -112,6 +118,21 @@ void PlayerController::setEqSettings(const engine::EqSettings& settings, bool pe
 void PlayerController::saveEqSettings() {
     if (!eqPath_.empty()) {
         saveEq(eqPath_, eq_->settings());
+    }
+}
+
+void PlayerController::setReplayGainPath(std::filesystem::path path) {
+    replayGainPath_ = std::move(path);
+    engine::ReplayGainSettings loaded;
+    if (loadReplayGain(replayGainPath_, loaded) == SettingsLoad::Ok) {
+        replayGain_->setSettings(loaded);
+    }
+}
+
+void PlayerController::setReplayGainSettings(const engine::ReplayGainSettings& settings) {
+    replayGain_->setSettings(settings);
+    if (!replayGainPath_.empty()) {
+        saveReplayGain(replayGainPath_, settings);
     }
 }
 

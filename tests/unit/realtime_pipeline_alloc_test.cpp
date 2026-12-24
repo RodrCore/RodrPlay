@@ -23,6 +23,7 @@
 #include "engine/decoder/Decoder.h"
 #include "engine/dsp/DspChain.h"
 #include "engine/dsp/EqStage.h"
+#include "engine/dsp/ReplayGainStage.h"
 #include "engine/output/AudioOutput.h"
 #include "engine/pipeline/RealtimePipeline.h"
 
@@ -309,6 +310,42 @@ TEST_CASE("el hilo de audio no reserva memoria con el EQ y cambios de ajustes en
             CHECK(gAudioThreadAllocs.load() == 0);
         }
     }
+}
+
+TEST_CASE("el hilo de audio no reserva memoria con ReplayGain y cambios de modo en caliente") {
+    constexpr std::size_t kFrames = 400000;
+    auto chain = std::make_shared<DspChain>();
+    auto owned = std::make_unique<ReplayGainStage>();
+    ReplayGainStage* rg = owned.get();
+    chain->add(std::move(owned));
+    rg->setTrack({{-6.0, 0.5}, {-3.0, 0.8}});
+
+    RealtimePipeline pipeline;
+    pipeline.setDspChain(chain);
+    pipeline.configure(std::make_unique<IrregularDecoder>(kFrames),
+                       std::make_unique<DiscardingOutput>(48000));
+    gAudioThreadAllocs.store(0);
+    pipeline.start();
+    while (pipeline.framesPlayed() < 20000) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::atomic<bool> wiggle{true};
+    std::thread control([&] {
+        unsigned n = 0;
+        while (wiggle.load()) {
+            rg->setSettings({static_cast<ReplayGainMode>(n++ % 3), 0.0, true});
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    gArmed.store(true);
+    while (pipeline.framesPlayed() < kFrames - 60000) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    gArmed.store(false);
+    wiggle.store(false);
+    control.join();
+    pipeline.stop();
+    CHECK(gAudioThreadAllocs.load() == 0);
 }
 
 #endif // __GLIBC__
