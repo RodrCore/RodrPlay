@@ -32,6 +32,7 @@ add_executable(engine_tests
     player_controller_eq_test.cpp
     replaygain_test.cpp
     replaygain_stage_test.cpp
+    replaygain_store_test.cpp
 )
 target_link_libraries(engine_tests PRIVATE rodrplay_core rodrplay_engine doctest)
 target_compile_definitions(engine_tests PRIVATE

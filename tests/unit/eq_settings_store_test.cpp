@@ -91,7 +91,7 @@ TEST_CASE("almacen EQ: guardar y cargar") {
     const auto s = sample();
     REQUIRE(core::saveEq(path, s));
     engine::EqSettings out;
-    CHECK(core::loadEq(path, out) == core::EqLoad::Ok);
+    CHECK(core::loadEq(path, out) == core::SettingsLoad::Ok);
     CHECK(out == s);
     CHECK_FALSE(fs::exists(fs::path(path).concat(".tmp")));
 }
@@ -99,7 +99,7 @@ TEST_CASE("almacen EQ: guardar y cargar") {
 TEST_CASE("almacen EQ: archivo inexistente es Missing") {
     TempDir dir("missing");
     engine::EqSettings out;
-    CHECK(core::loadEq(dir.path / "eq.cfg", out) == core::EqLoad::Missing);
+    CHECK(core::loadEq(dir.path / "eq.cfg", out) == core::SettingsLoad::Missing);
 }
 
 TEST_CASE("almacen EQ: archivo invalido se aparta, no se sobrescribe") {
@@ -108,13 +108,13 @@ TEST_CASE("almacen EQ: archivo invalido se aparta, no se sobrescribe") {
     writeText(path, "basura uno");
     engine::EqSettings out = sample();
     const auto before = out;
-    CHECK(core::loadEq(path, out) == core::EqLoad::Invalid);
+    CHECK(core::loadEq(path, out) == core::SettingsLoad::Invalid);
     CHECK(out == before);
     CHECK_FALSE(fs::exists(path));
     CHECK(readText(fs::path(path).concat(".invalid")) == "basura uno");
 
     writeText(path, "basura dos");
-    CHECK(core::loadEq(path, out) == core::EqLoad::Invalid);
+    CHECK(core::loadEq(path, out) == core::SettingsLoad::Invalid);
     CHECK(readText(fs::path(path).concat(".invalid")) == "basura uno");
     CHECK(readText(fs::path(path).concat(".invalid.1")) == "basura dos");
 }

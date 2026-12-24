@@ -97,7 +97,7 @@ engine::PlaybackStatus PlayerController::playbackStatus() const {
 void PlayerController::setEqPath(std::filesystem::path path) {
     eqPath_ = std::move(path);
     engine::EqSettings loaded;
-    if (loadEq(eqPath_, loaded) == EqLoad::Ok) {
+    if (loadEq(eqPath_, loaded) == SettingsLoad::Ok) {
         eq_->setSettings(loaded);
     }
 }

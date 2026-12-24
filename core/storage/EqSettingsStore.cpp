@@ -1,9 +1,7 @@
 #include "core/storage/EqSettingsStore.h"
 
-#include <fstream>
 #include <locale>
 #include <sstream>
-#include <system_error>
 
 namespace rodrplay::core {
 
@@ -125,74 +123,20 @@ std::optional<EqSettings> parseEq(std::string_view text) {
     return engine::sanitize(std::move(s));
 }
 
-namespace {
-// false si el archivo no se pudo abrir o leer entero.
-bool readText(const std::filesystem::path& path, std::string& text) {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
-        return false;
-    }
-    std::ifstream in(path, std::ios::binary);
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    if (!in.is_open() || in.bad()) {
-        return false;
-    }
-    text = ss.str();
-    return true;
-}
-} // namespace
-
 std::optional<EqSettings> readEq(const std::filesystem::path& path) {
     std::string text;
-    if (!readText(path, text)) {
+    if (!readSettingsText(path, text)) {
         return std::nullopt;
     }
     return parseEq(text);
 }
 
-EqLoad loadEq(const std::filesystem::path& path, EqSettings& out) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    if (!fs::exists(path, ec))
-        return EqLoad::Missing;
-
-    std::string text;
-    if (!readText(path, text))
-        return EqLoad::Invalid; // no se pudo leer: no sabemos que sea basura, no se mueve
-    if (auto parsed = parseEq(text)) {
-        out = std::move(*parsed);
-        return EqLoad::Ok;
-    }
-
-    fs::path aside = path;
-    aside += ".invalid";
-    for (int n = 1; fs::exists(aside, ec); ++n) {
-        aside = path;
-        aside += ".invalid." + std::to_string(n);
-    }
-    fs::rename(path, aside, ec);
-    return EqLoad::Invalid;
+SettingsLoad loadEq(const std::filesystem::path& path, EqSettings& out) {
+    return loadSettings(path, out, parseEq);
 }
 
 bool saveEq(const std::filesystem::path& path, const EqSettings& settings) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    if (path.has_parent_path())
-        fs::create_directories(path.parent_path(), ec);
-    fs::path tmp = path;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << serializeEq(settings);
-        out.close(); // un fallo al vaciar el buffer (disco lleno) solo se ve aqui
-        if (!out) {
-            fs::remove(tmp, ec);
-            return false;
-        }
-    }
-    fs::rename(tmp, path, ec);
-    return !ec;
+    return writeSettingsText(path, serializeEq(settings));
 }
 
 } // namespace rodrplay::core

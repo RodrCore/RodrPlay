@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "core/storage/SettingsFile.h"
 #include "engine/dsp/EqSettings.h"
 
 namespace rodrplay::core {
@@ -21,13 +22,8 @@ std::optional<engine::EqSettings> parseEq(std::string_view text);
 // (para herramientas que reciben un archivo ajeno, como los presets).
 std::optional<engine::EqSettings> readEq(const std::filesystem::path& path);
 
-enum class EqLoad { Missing, Ok, Invalid };
-
-// Invalid: el archivo existe pero no se entiende (si ni siquiera se puede leer
-// no se toca); se renombra a
-// "<ruta>.invalid" (o ".invalid.N" si ya hay uno) para no perderlo ni
-// sobrescribirlo, y `out` queda intacto.
-EqLoad loadEq(const std::filesystem::path& path, engine::EqSettings& out);
+// Invalid: ver loadSettings() en SettingsFile.h.
+SettingsLoad loadEq(const std::filesystem::path& path, engine::EqSettings& out);
 
 // Escribe a "<ruta>.tmp" y renombra; crea la carpeta si falta.
 bool saveEq(const std::filesystem::path& path, const engine::EqSettings& settings);
