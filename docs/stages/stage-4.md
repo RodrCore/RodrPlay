@@ -41,7 +41,7 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
 - [ ] Sin chasquido al pausar y reanudar, confirmado al oído en modo exclusivo.
 - [ ] DSF y DFF: pruebas de decodificación con archivos de referencia (generados por un script, FFmpeg no codifica DSD) y reproducción en PCM confirmada al oído en Linux y Android.
 - [ ] DoP: pruebas bit a bit del empaquetado (marcadores y orden de bits, desde DSF y DFF). **No cuenta como probado en hardware.**
-- [ ] Latencia y CPU por etapa anotadas en este documento, con el DSP apagado y con la cadena completa, en Linux y Android. La cadena completa a 192 kHz estéreo usa menos del 10 % del tiempo de cada bloque en el teléfono.
+- [x] Latencia y CPU por etapa anotadas en este documento, con el DSP apagado y con la cadena completa, en Linux y Android. La cadena completa a 192 kHz estéreo usa de media menos del 10 % del tiempo de cada bloque en el teléfono. (2026-12-24, cadena de la parte B: EQ, volumen y dithering.)
 
 ## Notas
 
@@ -79,10 +79,19 @@ Procesar la señal (EQ, ReplayGain) sin perder calidad y sin romper el camino bi
   | 44,1 → 192 kHz | 0,14 % | 1,16 % | 1,6 ms (1,7 % del bloque de 93 ms) |
   | 96 → 192 kHz | 0,10 % | 1,20 % | 0,7 ms |
 
-  La cadena cuesta unas 8 veces lo que costaba sin EQ (0,16 %), pero sigue por debajo del 1,2 % de un núcleo. **Pendiente: la misma medida en el teléfono**, que no estaba conectado al terminar esta parte; el binario Android sale de `build-android-release/benchmarks/pipeline_bench` y se mide con los mismos comandos que la línea base. El criterio (menos del 10 % del bloque con la cadena completa a 192 kHz en el teléfono) no se marca hasta tener ese número; con el factor 3 entre portátil y teléfono observado en la línea base se espera un 3-4 %.
+  La cadena cuesta unas 8 veces lo que costaba sin EQ (0,16 %), pero sigue por debajo del 1,2 % de un núcleo. La medida en el teléfono está en la nota del 2026-12-24.
 
   **UI y verificación pendientes:**
-  - Android: el APK de depuración compila con el panel del ecualizador, pero no se instaló en el teléfono (desconectado). Falta comprobar en el aparato que el estado cambia a "No bit-perfect: procesamiento de señal activo" al activar el EQ, que vuelve al apagarlo y que las ganancias se conservan al reiniciar.
+  - Android: el APK de depuración compila con el panel del ecualizador, pero se instaló el 2026-12-24. Falta comprobar en el aparato que el estado cambia a "No bit-perfect: procesamiento de señal activo" al activar el EQ, que vuelve al apagarlo y que las ganancias se conservan al reiniciar.
   - Linux y Windows: no hay interfaz de escritorio (se decide con la Etapa 8). Se prueba con `play_file_alsa archivo --eq tools/eq-presets/bass-boost.eq` y `play_file_wasapi` (opción añadida, no compilada aquí: Windows no se puede construir desde esta máquina). Con el programa de Linux se comprobó que los tres presets cargan y que el estado dice "procesamiento de señal activo" solo cuando el preset hace algo.
 
   **Qué escuchar** (con `tools/eq-presets/`): (1) encender y apagar el EQ en plena canción: sin clics; (2) mover una banda en Android: sin zumbidos ni saltos; (3) `bass-boost.eq` con graves fuertes: sin distorsión; (4) pausar y reanudar con el EQ activo.
+
+- 2026-12-24 — **CPU con la cadena completa, Android** (POCO X6 Pro, Release, 10 bandas ±6 dB, volumen 0,5, salida a 192 kHz, 60 s; batería 86 %, 38,6 °C, cargando).
+
+  | fuente → salida | resample CPU | dsp CPU sin EQ → con EQ | peor llamada dsp con EQ |
+  |---|---|---|---|
+  | 44,1 → 192 kHz (2 corridas) | 0,78 % | 0,29 % → 2,2 % | 2,5 ms (2,7 % del bloque de 93 ms) |
+  | 96 → 192 kHz (12 corridas) | 0,55 % | 0,30 % → 2,2 % | 3,4–7,7 ms (8–18 % del bloque de 42,7 ms) |
+
+  La media queda muy por debajo del 10 %, pero en 96 → 192 kHz la peor llamada lo supera en algunas corridas. El banco mide tiempo de reloj en un proceso sin prioridad de audio, así que los picos probablemente incluyen interrupciones del sistema (no verificado). Decisión del dueño (2026-12-24): el 10 % se mide sobre la media, así que la cadena completa cumple en el teléfono.
