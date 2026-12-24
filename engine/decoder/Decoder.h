@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 
+#include "engine/dsp/ReplayGain.h"
 #include "engine/format/AudioFormat.h"
 
 namespace rodrplay::engine {
@@ -40,6 +41,9 @@ public:
     // salida acepta mas de 16 bits. Devuelve false (y sigue en S16) si el
     // decoder no lo soporta o la fuente no pasa de 16 bits.
     virtual bool enableHighBitDepth() { return false; }
+
+    // Etiquetas ReplayGain del archivo; vacias si no hay. Valido tras open().
+    virtual ReplayGainTags replayGain() const { return {}; }
 
     // Stream length in frames, or 0 if unknown (e.g. a live stream).
     virtual std::uint64_t totalFrames() const = 0;

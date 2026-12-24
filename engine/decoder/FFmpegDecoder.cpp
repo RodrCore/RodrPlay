@@ -112,6 +112,23 @@ unsigned FFmpegDecoder::sourceBitDepth() const {
                                 : 0;
 }
 
+ReplayGainTags FFmpegDecoder::replayGain() const {
+    if (fmtCtx_ == nullptr || streamIndex_ < 0) {
+        return {};
+    }
+    // av_dict_get no distingue mayusculas. Segun el contenedor, FFmpeg deja las
+    // etiquetas en el formato o en el stream.
+    const auto number = [this](const char* key) -> std::optional<double> {
+        const AVDictionaryEntry* e = av_dict_get(fmtCtx_->metadata, key, nullptr, 0);
+        if (e == nullptr) {
+            e = av_dict_get(fmtCtx_->streams[streamIndex_]->metadata, key, nullptr, 0);
+        }
+        return e != nullptr ? parseReplayGainNumber(e->value) : std::nullopt;
+    };
+    return {{number("replaygain_track_gain"), number("replaygain_track_peak")},
+            {number("replaygain_album_gain"), number("replaygain_album_peak")}};
+}
+
 void FFmpegDecoder::appendConvertedFrame() {
     const int outSamples = swr_get_out_samples(swr_, frame_->nb_samples);
     if (outSamples <= 0) {

@@ -31,6 +31,7 @@ public:
     // Entrega PCM_S32 (justificado a la izquierda, validBits = bits de la
     // fuente) en vez de recortar a S16. No hace nada si la fuente no pasa de 16 bits.
     bool enableHighBitDepth() override;
+    ReplayGainTags replayGain() const override;
     std::size_t decode(std::span<std::byte> out) override;
     bool seek(std::uint64_t framePosition) override;
     std::uint64_t totalFrames() const override;
