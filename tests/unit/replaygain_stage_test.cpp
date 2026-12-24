@@ -75,3 +75,13 @@ TEST_CASE("replaygain etapa: el cambio en caliente hace rampa y sigue activa has
     CHECK(near(data[199], 1.0));
     CHECK_FALSE(stage.isActive());
 }
+
+TEST_CASE("replaygain ganancia: una etiqueta absurda cuenta como ausente") {
+    CHECK(replayGainLinear({{1000.0, 0.5}, {}}, track(0.0, false)) == 1.0);
+    CHECK(replayGainLinear({{-1000.0, 0.5}, {}}, track()) == 1.0);
+    // Con la de pista rota, respaldo en la de album.
+    CHECK(near(replayGainLinear({{1000.0, 0.5}, {-3.0, 0.8}}, track()), db(-3)));
+    // Pico absurdo: desconocido, se atenua igual pero no se sube.
+    CHECK(near(replayGainLinear({{-6.0, 32000.0}, {}}, track()), db(-6)));
+    CHECK(replayGainLinear({{6.0, 32000.0}, {}}, track()) == 1.0);
+}

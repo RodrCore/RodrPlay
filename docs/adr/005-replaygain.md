@@ -9,7 +9,7 @@ La parte C de la Etapa 4 aplica la ganancia ReplayGain que traen los archivos. L
 
 ## Decisión
 
-- **Lectura:** el `Decoder` lee las etiquetas con FFmpeg (`replaygain_{track,album}_{gain,peak}`), sin TagLib. Una etiqueta que no es un número finito se ignora.
+- **Lectura:** el `Decoder` lee las etiquetas con FFmpeg (`replaygain_{track,album}_{gain,peak}`), sin TagLib. Una etiqueta que no es un número finito se ignora; una ganancia de más de ±60 dB cuenta como ausente y un pico mayor que 10, como desconocido.
 - **Etapa:** `ReplayGainStage`, la primera de la `DspChain` (antes del EQ). Con ganancia 1 es identidad y la salida es byte a byte la fuente.
 - **Apagado por defecto**, y sin etiquetas la ganancia es 1 exacto (el preamplificador tampoco se aplica).
 - **Respaldo:** si falta la ganancia del modo elegido se usa la del otro, con su propio pico.
